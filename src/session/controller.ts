@@ -7,7 +7,7 @@ import {
 import { tNow } from '@/i18n';
 import { RoomGuest, sessionTokens, type GuestStatus } from '@/multiplayer/guest';
 import { RoomHost } from '@/multiplayer/host';
-import { peerNetwork } from '@/multiplayer/peer';
+import { network } from '@/multiplayer/network';
 import { cleanName, type ActionError, type GuestAction, type HostMessage, type HumanCount, type RoomConfig } from '@/multiplayer/protocol';
 import { NetError } from '@/multiplayer/transport';
 import { EMPTY_GAME, useGame } from '@/stores/gameStore';
@@ -232,7 +232,7 @@ export async function createRoom(config: RoomConfig, layout: { together: boolean
   let mine: RoomHost;
   try {
     mine = await RoomHost.create({
-      network: peerNetwork, think, config, ...layout, ...profile(), onMessage: onHostMessage,
+      network, think, config, ...layout, ...profile(), onMessage: onHostMessage,
       onSignal: (signal) => {
         useGame.setState({ signal });
         if (!signal) ui().toast('signalLost', undefined, 'warn');
@@ -255,7 +255,7 @@ export function openRoom(code: string): void {
   reset();
   useGame.setState({ mode: 'guest', net: { step: 'connecting' } });
   const mine = new RoomGuest({
-    network: peerNetwork, code, tokens: sessionTokens, onMessage: onHostMessage,
+    network, code, tokens: sessionTokens, onMessage: onHostMessage,
     onStatus: (s: GuestStatus) => {
       if (guest !== mine) return;
       const before = useGame.getState().net?.step;
@@ -380,6 +380,7 @@ export function installLifecycle(): void {
       return;
     }
     guest?.wake();
+    host?.wake();
     if (useGame.getState().mode) {
       wakeLock = null;
       void keepAwake(true);
@@ -389,6 +390,7 @@ export function installLifecycle(): void {
   addEventListener('online', () => {
     ui().set({ online: true });
     guest?.wake();
+    host?.wake();
   });
   addEventListener('offline', () => {
     ui().set({ online: false });

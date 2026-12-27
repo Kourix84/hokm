@@ -1,9 +1,9 @@
-import { ArrowLeftRight, Copy, Link2, LogOut, Pencil, Share2, Shuffle, SmilePlus, UserMinus } from 'lucide-react';
+import { ArrowLeftRight, Check, Copy, Link2, LogOut, Pencil, Share2, Shuffle, SlidersHorizontal, SmilePlus, UserMinus, UserPlus, Users } from 'lucide-react';
 import qrcode from 'qrcode-generator';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Seat } from '@/game';
 import { useT } from '@/i18n';
-import type { HumanCount } from '@/multiplayer/protocol';
+import type { HumanCount, RoomSnapshot } from '@/multiplayer/protocol';
 import { room } from '@/session/controller';
 import type { SeatInfo } from '@/session/players';
 import { mySeat, useGame } from '@/stores/gameStore';
@@ -15,71 +15,33 @@ import { Bubbles, medalAt } from '../game/Seats';
 import { useOptions } from '../menus/Setup';
 import { Avatar, Btn, Choice, copyText, IconBtn, Toggle } from '../ui';
 
-function Qr({ text, label }: { text: string; label: string }) {
-  const [path, size] = useMemo(() => {
-    const q = qrcode(0, 'M');
-    q.addData(text);
-    q.make();
-    const k = q.getModuleCount();
-    let d = '';
-    for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
-    return [d, k] as const;
-  }, [text]);
-  return <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges"><path d={path} fill="#17303a" /></svg>;
-}
+const TABS = [['players', Users], ['invite', UserPlus], ['rules', SlidersHorizontal]] as const;
+type Tab = (typeof TABS)[number][0];
 
 export function Lobby({ flat }: { flat: boolean }) {
-  const { t, rtl, seat: nameOf } = useT();
+  const { t, n, rtl, seat: nameOf } = useT();
   const { room: snap, seats, mode } = useGame();
   const you = useGame(mySeat);
   const base = useLayout((s) => s.l);
-  const [from, setFrom] = useState<Seat | null>(null);
-  const o = useOptions();
-  if (!snap) return null;
   const host = mode === 'host';
+  const count = seats.filter((s) => s.kind === 'human').length;
+  const [tab, setTab] = useState<Tab>(host && snap && count < snap.config.humans ? 'invite' : 'players');
+  // Whoever is still inviting gets to see the friend sit down.
+  const before = useRef(count);
+  useEffect(() => {
+    if (count > before.current) setTab((was) => (was === 'invite' ? 'players' : was));
+    before.current = count;
+  }, [count]);
+
+  if (!snap) return null;
   const me = seats[you];
   const cfg = snap.config;
-  const url = `${location.origin}/?room=${snap.code}`;
   const humans = seats.filter((s) => s.kind === 'human');
-  const here = humans.filter((s) => s.link === 'online').length;
-  const ais = 4 - cfg.humans;
   const full = humans.length === cfg.humans;
-  const canStart = full && humans.every((s) => s.ready && s.link === 'online');
+  const slow = humans.filter((s) => !s.ready || s.link !== 'online');
+  const canStart = full && !slow.length;
   const l = lobbyLayout(base);
   const shift = lobbyShift(base, rtl);
-
-  const pickSwap = (s: Seat) => {
-    if (from === null) return setFrom(s);
-    if (from !== s) room.swap(from, s);
-    setFrom(null);
-  };
-
-  const swap = snap.swap;
-  const target = swap && seats[swap.to];
-  const decides = swap && (target?.kind === 'human' ? swap.to === you : host);
-
-  const row = (s: SeatInfo) => {
-    const mine = s.seat === you;
-    return (
-      <div key={s.seat} className={`seatrow ${s.ready ? 'ready' : ''} ${from === s.seat ? 'picked' : ''}`} data-seat={s.seat}>
-        {s.kind === 'open' ? <span className="void" /> : <Avatar id={s.avatar} size={46} />}
-        <div>
-          <b>
-            {s.kind === 'open' ? t('emptySeat') : <bdi>{nameOf(s)}</bdi>}
-            {s.host && <span className="tag">{t('host')}</span>}
-            {s.kind === 'ai' && <span className="tag">{t('ai')}</span>}
-          </b>
-          <small>{s.kind === 'ai' ? t(cfg.difficulty) : s.kind === 'open' ? t('waitingPlayers') : s.link !== 'online' ? t('lost') : t(s.ready ? 'ready' : 'notReady')}</small>
-        </div>
-        <div className="tools">
-          {host && <IconBtn label={t('swap')} aria-pressed={from === s.seat} onClick={() => pickSwap(s.seat)}><ArrowLeftRight /></IconBtn>}
-          {host && s.kind === 'human' && !mine && <IconBtn label={`${t('removePlayer')} ${nameOf(s)}`} onClick={() => s.playerId && room.kick(s.playerId)}><UserMinus /></IconBtn>}
-          {!host && !mine && (s.kind === 'open' ? <Btn size="small" onClick={() => room.takeSeat(s.seat)}>{t('takeSeat')}</Btn> : <Btn size="small" disabled={!!swap} onClick={() => room.askSwap(s.seat)}>{t('askSwap')}</Btn>)}
-          {mine && <IconBtn label={t('editProfile')} onClick={() => useUi.getState().open('settings')}><Pencil /></IconBtn>}
-        </div>
-      </div>
-    );
-  };
 
   return (
     <div className="layer">
@@ -94,73 +56,179 @@ export function Lobby({ flat }: { flat: boolean }) {
       <Bubbles l={l} flat={flat} shift={shift} />
       <aside className="lobby">
         <div className="panel">
-          <div className="sheet-body" style={{ flex: 1 }}>
-            <div className="invite">
-              <div>
-                <span className="note">{t('roomCode')}</span>
-                <div className="code" data-testid="code">{snap.code}</div>
-                <div className="link" data-testid="link">{url}</div>
-              </div>
-              {host && <Qr text={url} label={t('scanToJoin')} />}
-              <div className="row">
-                {host && <Btn size="small" onClick={() => void copyText(snap.code)}><Copy />{t('copyCode')}</Btn>}
-                <Btn size="small" onClick={() => void copyText(url)}><Link2 />{t('copyLink')}</Btn>
-                <Btn size="small" onClick={() => void shareText(t('shareText', { code: snap.code }), url)}><Share2 />{t('share')}</Btn>
-              </div>
-            </div>
-            {swap && (
-              <div role="alert">
-                {decides ? (
-                  <>
-                    <p>{t(target?.kind === 'human' ? 'swapAsk' : 'swapAskHost', { name: nameOf(seats[swap.from]) })}</p>
-                    <div className="choices" style={{ marginTop: '.5rem' }}>
-                      <Btn size="small" kind="primary" onClick={() => room.answerSwap(true)}>{t('accept')}</Btn>
-                      <Btn size="small" onClick={() => room.answerSwap(false)}>{t('decline')}</Btn>
-                    </div>
-                  </>
-                ) : swap.from === you ? (
-                  <p>{t('swapSent')} <Btn size="small" onClick={() => room.answerSwap(false)}>{t('cancel')}</Btn></p>
-                ) : null}
-              </div>
-            )}
-            <section>
-              <p className="label">{t('connectedLine', { n: here, max: cfg.humans })}{ais > 0 && (rtl ? '، ' : ', ') + (ais === 1 ? t('aiLine1') : t('aiLine', { n: ais }))}</p>
-              {from !== null && <p className="note">{t('swapPick')}</p>}
-              {([0, 1] as const).map((team) => (
-                <div key={team}>
-                  <div className="teamhead"><i className={`team t${team === you % 2 ? 0 : 1}`} />{t(team === 0 ? 'teamA' : 'teamB')}</div>
-                  {seats.filter((s) => s.seat % 2 === team).map(row)}
-                </div>
-              ))}
-              {host && <Btn size="small" onClick={room.shuffleTeams}><Shuffle />{t('shuffleTeams')}</Btn>}
-            </section>
-            {host ? (
-              <>
-                <Choice<HumanCount> label={t('humanPlayers')} value={cfg.humans} onChange={(v) => void room.setHumans(v)} options={([2, 3, 4] as const).map((v) => ({ value: v, label: t(`players${v}`), disabled: v < humans.length }))} />
-                {ais > 0 && <Choice label={t('difficulty')} value={cfg.difficulty} options={o.difficulty} onChange={(difficulty) => room.configure({ difficulty })} />}
-                <Choice label={t('matchLength')} value={cfg.target} options={o.target} onChange={(v) => room.configure({ target: v })} />
-                <Choice label={t('turnTimer')} value={cfg.turnSeconds} options={o.timer} onChange={(turnSeconds) => room.configure({ turnSeconds })} />
-                <Choice label={t('aiSpeed')} value={cfg.pace} options={o.pace.slice(0, 3)} onChange={(pace) => room.configure({ pace })} />
-                <Toggle label={t('allowReactions')} value={cfg.reactions} onChange={(reactions) => room.configure({ reactions })} />
-                <p className="note">{t('hostNote')}</p>
-              </>
-            ) : (
-              <p className="note">{t('firstTo', { n: cfg.target })}. {t('turnTimer')}: {cfg.turnSeconds ? t('seconds', { n: cfg.turnSeconds }) : t('unlimited')}.</p>
-            )}
+          <header>
+            <button type="button" className="codebox" aria-label={`${t('copyCode')}: ${snap.code}`} title={t('copyCode')} onClick={() => void copyText(snap.code)}>
+              <small>{t('roomCode')}</small>
+              <span><b data-testid="code">{snap.code}</b><Copy /></span>
+            </button>
+            <Btn size="small" onClick={() => useUi.getState().open('menu')}><LogOut className="flip" />{t(host ? 'closeRoom' : 'leaveRoom')}</Btn>
+          </header>
+          <nav role="tablist" aria-label={t('lobby')}>
+            {TABS.map(([id, Icon]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+                <Icon />{t(`tab_${id}`)}{id === 'players' && <span className="num">{n(humans.length)}/{n(cfg.humans)}</span>}
+              </button>
+            ))}
+          </nav>
+          <SwapRequest snap={snap} host={host} you={you} />
+          <div className="sheet-body" role="tabpanel">
+            {tab === 'players' && <Players snap={snap} host={host} you={you} />}
+            {tab === 'invite' && <Invite code={snap.code} full={full} />}
+            {tab === 'rules' && (host ? <HostRules snap={snap} humans={humans.length} /> : <Rules snap={snap} />)}
           </div>
-          <div className="sheet-foot" style={{ alignItems: 'center' }}>
-            <IconBtn label={t(host ? 'closeRoom' : 'leaveRoom')} onClick={() => useUi.getState().open('menu')}><LogOut className="flip" /></IconBtn>
+          <div className="sheet-foot">
+            <span className="status-line" role="status">{!full ? t('waitingPlayers') : slow.length === 1 && slow[0]!.seat !== you ? t('waitingFor', { name: nameOf(slow[0]!) }) : t(!canStart ? 'waitingReady' : host ? 'allReady' : 'waitingHost')}</span>
             {cfg.reactions && <IconBtn label={t('react')} onClick={() => useUi.getState().open('react')}><SmilePlus /></IconBtn>}
-            <span className="note status-line" role="status">{!full ? t('waitingPlayers') : !canStart ? t('waitingReady') : host ? '' : t('waitingHost')}</span>
-            <span style={{ flex: 1 }} />
-            {host ? (
+            {!host ? (
+              <Btn {...(me?.ready ? {} : { kind: 'primary' as const })} onClick={() => room.ready(!me?.ready)}>{t(me?.ready ? 'waitUp' : 'imReady')}</Btn>
+            ) : full ? (
               <Btn kind="primary" disabled={!canStart} onClick={() => room.start()}>{t('startGame')}</Btn>
             ) : (
-              <Btn {...(me?.ready ? {} : { kind: 'primary' as const })} onClick={() => room.ready(!me?.ready)}>{t(me?.ready ? 'waitUp' : 'imReady')}</Btn>
+              tab !== 'invite' && <Btn kind="primary" onClick={() => setTab('invite')}><UserPlus />{t('invite')}</Btn>
             )}
           </div>
         </div>
       </aside>
     </div>
+  );
+}
+
+/** Stays in view whichever tab is open. */
+function SwapRequest({ snap, host, you }: { snap: RoomSnapshot; host: boolean; you: Seat }) {
+  const { t, seat: nameOf } = useT();
+  const { swap, seats } = snap;
+  if (!swap) return null;
+  const target = seats[swap.to];
+  if (target.kind === 'human' ? swap.to === you : host) {
+    return (
+      <div className="ask" role="alert">
+        <p>{t(target.kind === 'human' ? 'swapAsk' : 'swapAskHost', { name: nameOf(seats[swap.from]) })}</p>
+        <Btn size="small" kind="primary" onClick={() => room.answerSwap(true)}>{t('accept')}</Btn>
+        <Btn size="small" onClick={() => room.answerSwap(false)}>{t('decline')}</Btn>
+      </div>
+    );
+  }
+  if (swap.from !== you) return null;
+  return <div className="ask" role="alert"><p>{t('swapSent')}</p><Btn size="small" onClick={() => room.answerSwap(false)}>{t('cancel')}</Btn></div>;
+}
+
+function Players({ snap, host, you }: { snap: RoomSnapshot; host: boolean; you: Seat }) {
+  const { t, rtl, seat: nameOf } = useT();
+  const { seats, swap, config } = snap;
+  // Seat buttons only appear while somebody wants to move, so the list stays calm.
+  const [moving, setMoving] = useState(false);
+  const [from, setFrom] = useState<Seat | null>(null);
+  const stop = () => {
+    setMoving(false);
+    setFrom(null);
+  };
+  const pick = (s: Seat) => {
+    if (from === null) return setFrom(s);
+    if (from !== s) room.swap(from, s);
+    stop();
+  };
+
+  const row = (s: SeatInfo) => {
+    const mine = s.seat === you;
+    const human = s.kind === 'human';
+    return (
+      <div key={s.seat} className={`seatrow ${from === s.seat ? 'picked' : ''}`} data-seat={s.seat}>
+        {s.kind === 'open' ? <span className="void" /> : <Avatar id={s.avatar} size={46} />}
+        <div>
+          <b>{s.kind === 'open' ? t('emptySeat') : <bdi>{nameOf(s)}</bdi>}{s.host && <span className="tag">{t('host')}</span>}</b>
+          {!human && <small>{s.kind === 'ai' ? `${t('ai')}${rtl ? '،' : ','} ${t(config.difficulty)}` : t('waitingFriend')}</small>}
+          {human && <small className={s.link !== 'online' ? 'off' : s.ready ? 'yes' : ''}>{s.link === 'online' && s.ready && <Check />}{t(s.link !== 'online' ? 'lost' : s.ready ? 'ready' : 'notReady')}</small>}
+        </div>
+        <div className="tools">
+          {moving && host && <Btn size="small" aria-pressed={from === s.seat} onClick={() => pick(s.seat)}>{t(from === s.seat ? 'chosen' : 'choose')}</Btn>}
+          {moving && !host && !mine && (s.kind === 'open'
+            ? <Btn size="small" onClick={() => { room.takeSeat(s.seat); stop(); }}>{t('takeSeat')}</Btn>
+            : <Btn size="small" disabled={!!swap} onClick={() => { room.askSwap(s.seat); stop(); }}>{t('askSwap')}</Btn>)}
+          {!moving && mine && <IconBtn label={t('editProfile')} onClick={() => useUi.getState().open('settings')}><Pencil /></IconBtn>}
+          {!moving && host && human && !mine && <IconBtn label={`${t('removePlayer')} ${nameOf(s)}`} onClick={() => s.playerId && room.kick(s.playerId)}><UserMinus /></IconBtn>}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <>
+      {([0, 1] as const).map((team) => (
+        <section key={team} className="team-list">
+          <h3 className="teamhead"><i className={`team t${team === you % 2 ? 0 : 1}`} />{t(team === you % 2 ? 'yourTeam' : 'opponents')}</h3>
+          {seats.filter((s) => s.seat % 2 === team).map(row)}
+        </section>
+      ))}
+      <div className="moves">
+        {moving && host && <p className="note">{t(from === null ? 'swapFirst' : 'swapPick')}</p>}
+        <Btn size="small" onClick={() => (moving ? stop() : setMoving(true))}>{!moving && <ArrowLeftRight />}{t(moving ? 'cancel' : 'changeSeats')}</Btn>
+        {host && !moving && <Btn size="small" onClick={room.shuffleTeams}><Shuffle />{t('shuffleTeams')}</Btn>}
+      </div>
+    </>
+  );
+}
+
+function Qr({ text, label }: { text: string; label: string }) {
+  const [path, size] = useMemo(() => {
+    const q = qrcode(0, 'M');
+    q.addData(text);
+    q.make();
+    const k = q.getModuleCount();
+    let d = '';
+    for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    return [d, k] as const;
+  }, [text]);
+  return <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges"><path d={path} fill="#17303a" /></svg>;
+}
+
+function Invite({ code, full }: { code: string; full: boolean }) {
+  const { t } = useT();
+  const url = `${location.origin}/?room=${code}`;
+  return (
+    <div className="invite">
+      <Qr text={url} label={t('scanToJoin')} />
+      <div>
+        <p>{t(full ? 'inviteFull' : 'inviteHow')}</p>
+        <Btn kind="primary" onClick={() => void shareText(t('shareText', { code }), url)}><Share2 />{t('shareLink')}</Btn>
+        <Btn onClick={() => void copyText(url)}><Link2 />{t('copyLink')}</Btn>
+      </div>
+      <div className="link" data-testid="link">{url}</div>
+    </div>
+  );
+}
+
+function HostRules({ snap, humans }: { snap: RoomSnapshot; humans: number }) {
+  const { t } = useT();
+  const o = useOptions();
+  const cfg = snap.config;
+  return (
+    <>
+      <Choice<HumanCount> label={t('humanPlayers')} value={cfg.humans} onChange={(v) => void room.setHumans(v)} options={([2, 3, 4] as const).map((v) => ({ value: v, label: t(`players${v}`), disabled: v < humans }))} />
+      {cfg.humans < 4 && <Choice label={t('difficulty')} value={cfg.difficulty} options={o.difficulty} onChange={(difficulty) => room.configure({ difficulty })} />}
+      <Choice label={t('matchLength')} value={cfg.target} options={o.target} onChange={(target) => room.configure({ target })} />
+      <Choice label={t('turnTimer')} value={cfg.turnSeconds} options={o.timer} onChange={(turnSeconds) => room.configure({ turnSeconds })} />
+      <Choice label={t('aiSpeed')} value={cfg.pace} options={o.pace.slice(0, 3)} onChange={(pace) => room.configure({ pace })} />
+      <Toggle label={t('allowReactions')} value={cfg.reactions} onChange={(reactions) => room.configure({ reactions })} />
+      <p className="note">{t('hostNote')}</p>
+    </>
+  );
+}
+
+function Rules({ snap }: { snap: RoomSnapshot }) {
+  const { t } = useT();
+  const { humans, difficulty, target, turnSeconds, pace, reactions } = snap.config;
+  const lines: [string, string][] = [
+    [t('humanPlayers'), t(`players${humans}`)],
+    ...(humans < 4 ? [[t('difficulty'), t(difficulty)] as [string, string]] : []),
+    [t('matchLength'), t('firstTo', { n: target })],
+    [t('turnTimer'), turnSeconds ? t('seconds', { n: turnSeconds }) : t('unlimited')],
+    [t('aiSpeed'), t(pace)],
+    [t('reactions'), t(reactions ? 'on' : 'off')],
+  ];
+  return (
+    <>
+      <dl className="rules">{lines.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <p className="note">{t('hostSets')}</p>
+    </>
   );
 }

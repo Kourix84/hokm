@@ -1,6 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
-import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
+import { AdditiveBlending, SphereGeometry, type Group, type Mesh, type MeshBasicMaterial } from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { relativeSeat, teamOf, type Seat } from '@/game';
 import { mySeat, useGame } from '@/stores/gameStore';
 import { effectiveAnim } from '@/stores/settingsStore';
@@ -69,10 +70,12 @@ function Medal({ l, theme, rel, info, lit, ready }: { l: Layout; theme: TableThe
   const map = avatarTexture(info.avatar);
   return (
     <group position={[spot.x, 0.2, spot.z]} rotation-x={0.5}>
-      <mesh rotation-x={-Math.PI / 2} position-y={0.004}>
-        <circleGeometry args={[SIZE * 1.02, 36]} />
-        <meshStandardMaterial color="#0c0f10" roughness={0.8} />
-      </mesh>
+      {!seated && (
+        <mesh rotation-x={-Math.PI / 2} position-y={0.004}>
+          <circleGeometry args={[SIZE * 1.02, 36]} />
+          <meshStandardMaterial color="#0c0f10" roughness={0.8} />
+        </mesh>
+      )}
       <mesh rotation-x={Math.PI / 2} castShadow>
         <torusGeometry args={[SIZE * 1.03, 0.055, 12, 44]} />
         <meshStandardMaterial
@@ -108,6 +111,10 @@ const crownAt = (l: Layout, rel: number) => {
   return rel === 2 ? { x: -0.98, y: 0.28, z: m.z + 0.05 } : { x: m.x, y: rel === 0 ? 0.62 : 0.72, z: m.z - 0.42 };
 };
 
+/** Seven stones around the crown as one shape. */
+const ring = (r: number, y: number, turn: number, size: number) =>
+  mergeGeometries(Array.from({ length: 7 }, (_, i) => new SphereGeometry(size, 10, 8).translate(Math.cos((i / 7) * Math.PI * 2 + turn) * r, y, Math.sin((i / 7) * Math.PI * 2 + turn) * r)));
+
 function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
   const hakem = useGame((s) => s.view?.hakem);
   const phase = useGame((s) => s.view?.phase);
@@ -118,6 +125,7 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
   const stars = useRef<Group>(null);
   const shown = useRef(false);
   const geo = useMemo(() => makeCrownGeometry(), []);
+  const gems = useMemo(() => ({ top: ring(0.61, 0.78, 0, 0.058), base: ring(0.54, 0.16, 0.45, 0.048) }), []);
   const starGeo = useMemo(makeStarGeometry, []);
   const rel = hakem === undefined ? 0 : relativeSeat(hakem, you);
 
@@ -202,21 +210,8 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
     <>
       <group ref={g} visible={false}>
         <mesh geometry={geo} castShadow>{metal}</mesh>
-        {Array.from({ length: 7 }, (_, i) => {
-          const t = (i / 7) * Math.PI * 2;
-          return (
-            <group key={i}>
-              <mesh position={[Math.cos(t) * 0.61, 0.78, Math.sin(t) * 0.61]}>
-                <sphereGeometry args={[0.058, 10, 8]} />
-                <meshStandardMaterial color={theme.accent} emissive={theme.accent} emissiveIntensity={0.6} roughness={0.2} />
-              </mesh>
-              <mesh position={[Math.cos(t + 0.45) * 0.54, 0.16, Math.sin(t + 0.45) * 0.54]}>
-                <sphereGeometry args={[0.048, 8, 6]} />
-                <meshStandardMaterial color="#a3182f" emissive="#a3182f" emissiveIntensity={0.4} roughness={0.2} />
-              </mesh>
-            </group>
-          );
-        })}
+        <mesh geometry={gems.top}><meshStandardMaterial color={theme.accent} emissive={theme.accent} emissiveIntensity={0.6} roughness={0.2} /></mesh>
+        <mesh geometry={gems.base}><meshStandardMaterial color="#a3182f" emissive="#a3182f" emissiveIntensity={0.4} roughness={0.2} /></mesh>
       </group>
       <group ref={stars} visible={false}>
         {[0, 1, 2].map((i) => (

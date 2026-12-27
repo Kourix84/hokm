@@ -43,14 +43,16 @@ export function Table({ l, theme, budget }: { l: Layout; theme: TableTheme; budg
   return (
     <group>
       <mesh geometry={geo.felt} receiveShadow>
-        {budget.level === 'low' || budget.level === 'medium' ? (
+        {budget.phone ? (
+          <meshLambertMaterial key="flat" map={felt} emissive={theme.key} emissiveIntensity={0.035} />
+        ) : budget.level === 'low' || budget.level === 'medium' ? (
           <meshStandardMaterial key="std" map={felt} roughness={0.96} />
         ) : (
           <meshPhysicalMaterial key="phys" map={felt} roughness={0.95} sheen={0.55} sheenRoughness={0.55} sheenColor={theme.felt} />
         )}
       </mesh>
       <mesh geometry={geo.wood} castShadow receiveShadow>
-        <meshPhysicalMaterial map={wood} roughness={0.42} clearcoat={budget.level === 'low' ? 0 : 0.6} clearcoatRoughness={0.28} />
+        {budget.phone ? <meshStandardMaterial key="std" map={wood} roughness={0.34} /> : <meshPhysicalMaterial key="phys" map={wood} roughness={0.42} clearcoat={budget.level === 'low' ? 0 : 0.6} clearcoatRoughness={0.28} />}
       </mesh>
       {(['brassIn', 'brassOut', 'brassMid', 'skirt'] as const).map((k) => (
         <mesh key={k} geometry={geo[k]}>{metal}</mesh>
@@ -88,17 +90,21 @@ function Stones({ l, theme }: { l: Layout; theme: TableTheme }) {
 function StoneRow({ l, ours, count, theme }: { l: Layout; ours: boolean; count: number; theme: TableTheme }) {
   const spots = useMemo(() => stoneSpots(l, ours), [l, ours]);
   const sockets = useRef<InstancedMesh>(null);
+  const wells = useRef<InstancedMesh>(null);
   const lit = useRef<Group>(null);
   useEffect(() => {
     const m = sockets.current;
-    if (!m) return;
+    const w = wells.current;
+    if (!m || !w) return;
     spots.forEach((s, i) => {
       dummy.position.set(s.x, 0.195, s.z);
       dummy.rotation.set(-Math.PI / 2, 0, 0);
       dummy.updateMatrix();
       m.setMatrixAt(i, dummy.matrix);
+      w.setMatrixAt(i, dummy.matrix);
     });
     m.instanceMatrix.needsUpdate = true;
+    w.instanceMatrix.needsUpdate = true;
     wake(300);
   }, [spots]);
   const before = useRef(0);
@@ -119,12 +125,10 @@ function StoneRow({ l, ours, count, theme }: { l: Layout; ours: boolean; count: 
         <torusGeometry args={[0.105, 0.022, 8, 20]} />
         <meshStandardMaterial color={theme.metal} metalness={1} roughness={0.35} />
       </instancedMesh>
-      {spots.map((s, i) => (
-        <mesh key={i} position={[s.x, 0.193, s.z]} rotation-x={-Math.PI / 2} visible={i >= count}>
-          <circleGeometry args={[0.095, 16]} />
-          <meshStandardMaterial color="#0b1a1c" roughness={0.5} />
-        </mesh>
-      ))}
+      <instancedMesh ref={wells} args={[undefined, undefined, 7]}>
+        <circleGeometry args={[0.095, 16]} />
+        <meshStandardMaterial color="#0b1a1c" roughness={0.5} />
+      </instancedMesh>
       <group ref={lit}>
         {spots.slice(0, count).map((s, i) => (
           <group key={i} position={[s.x, 0.2, s.z]}>

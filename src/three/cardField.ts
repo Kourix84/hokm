@@ -7,7 +7,7 @@ import { effectiveAnim, useSettings } from '@/stores/settingsStore';
 import { CARD_H, HAND_DIST, deckSpot, fanSpot, handPoint, handScale, handSlots, pileSpot, trickSpot, type Layout } from '@/table/layout';
 import { drag } from '@/table/drag';
 import { CARD_T, makeCardGeometry } from './geometry';
-import { wake } from './pump';
+import { moved, wake } from './pump';
 import type { CardSkins } from './textures';
 
 /**
@@ -69,13 +69,15 @@ export class CardField {
   readonly group = new Group();
   private bodies: Body[] = [];
   private geometry = makeCardGeometry();
+  /** Face-down cards need no face, which halves their cost. */
+  private hidden = makeCardGeometry(false);
   private last = { match: '', hand: -1, phase: '', rev: -1, reset: -1, layout: null as Layout | null };
   /** Body currently winning the trick, for the light frame that follows it. */
   winning: { mesh: Mesh; gold: boolean; trump: boolean } | null = null;
 
   constructor(private skins: CardSkins) {
     for (let i = 0; i < 52; i++) {
-      const mesh = new Mesh<BufferGeometry, Material[]>(this.geometry, [skins.blank, skins.back]);
+      const mesh = new Mesh<BufferGeometry, Material[]>(this.hidden, [skins.blank, skins.back]);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.group.add(mesh);
@@ -85,6 +87,7 @@ export class CardField {
 
   dispose(): void {
     this.geometry.dispose();
+    this.hidden.dispose();
   }
 
   // ---- poses -------------------------------------------------------------
@@ -177,6 +180,7 @@ export class CardField {
 
   private setFace(b: Body, card: Card | null): void {
     b.face = card;
+    b.mesh.geometry = card ? this.geometry : this.hidden;
     b.mesh.material = [card ? this.skins.face(card) : this.skins.blank, this.skins.back];
   }
 
@@ -222,7 +226,9 @@ export class CardField {
       }
       if (b.queue.length > 0) moving = true;
     }
-    if (moving) wake(120);
+    if (!moving) return;
+    moved();
+    wake(120);
   }
 
   private follow(b: Body): void {

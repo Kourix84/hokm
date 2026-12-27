@@ -18,6 +18,7 @@ const close = () => useUi.getState().open('none');
 export function Overlays({ kind }: { kind: Overlay }) {
   const { t } = useT();
   const mode = useGame((s) => s.mode);
+  const room = useGame((s) => s.room);
   switch (kind) {
     case 'settings':
       return <Settings dim onClose={close} />;
@@ -31,7 +32,7 @@ export function Overlays({ kind }: { kind: Overlay }) {
       return <Ask danger text={t('restartAsk')} yes={t('restart')} no={t('cancel')} onNo={close} onYes={() => { close(); restartSolo(); }} />;
     case 'menu':
       if (mode === 'solo') return <PauseMenu />;
-      return <Ask danger text={t(mode === 'host' ? 'leaveHostAsk' : 'leaveGuestAsk')} yes={t(mode === 'host' ? 'closeRoom' : 'leaveRoom')} no={t('stay')} onNo={close} onYes={leave} />;
+      return <Ask danger text={t(mode === 'host' ? 'leaveHostAsk' : 'leaveGuestAsk')} more={t(mode === 'host' ? 'leaveHostMore' : room?.status === 'lobby' ? 'leaveLobbyMore' : 'leaveGuestMore')} yes={t(mode === 'host' ? 'closeRoom' : 'leaveRoom')} no={t('stay')} onNo={close} onYes={leave} />;
     default:
       return null;
   }

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { useSettings } from '@/stores/settingsStore';
+import { badge, watchBadge } from './badge';
 import { computeLayout, type Insets, type Layout } from './layout';
 
 /** Reads env(safe-area-inset-*) through a probe element, since canvas maths needs numbers. */
@@ -16,7 +17,7 @@ function safeInsets(): Insets {
 }
 
 const measure = (): Layout =>
-  computeLayout(Math.max(280, window.innerWidth), Math.max(280, window.innerHeight), safeInsets(), useSettings.getState().bigSymbols);
+  computeLayout(Math.max(280, window.innerWidth), Math.max(280, window.innerHeight), safeInsets(), useSettings.getState().bigSymbols, badge());
 
 export const useLayout = create<{ l: Layout }>(() => ({ l: measure() }));
 
@@ -29,5 +30,6 @@ export function installLayout(): void {
   addEventListener('resize', update);
   addEventListener('orientationchange', () => setTimeout(update, 150));
   visualViewport?.addEventListener('resize', update);
+  watchBadge(update);
   useSettings.subscribe((s, p) => s.bigSymbols !== p.bigSymbols && update());
 }

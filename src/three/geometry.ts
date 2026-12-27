@@ -9,7 +9,7 @@ export const CARD_T = 0.012;
  * One card: rounded, with real thickness. Group 0 is the face together with the
  * ivory edge (which samples the blank rim of the face texture), group 1 the back.
  */
-export function makeCardGeometry(): BufferGeometry {
+export function makeCardGeometry(face = true): BufferGeometry {
   const r = 0.065;
   const outline: [number, number][] = [];
   const steps = 5;
@@ -41,7 +41,7 @@ export function makeCardGeometry(): BufferGeometry {
       else idx.push(base, b, a);
     }
   };
-  cap(CARD_T / 2, 1);
+  if (face) cap(CARD_T / 2, 1);
   const base = pos.length / 3;
   outline.forEach(([x, y], i) => {
     const [px, py] = outline[(i + n - 1) % n]!;
@@ -65,7 +65,12 @@ export function makeCardGeometry(): BufferGeometry {
   g.setAttribute('normal', new Float32BufferAttribute(nor, 3));
   g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
-  g.addGroup(0, front, 0);
+  g.addGroup(0, front, face ? 0 : 1);
+  if (!face) {
+    g.clearGroups();
+    g.addGroup(0, idx.length, 1);
+    return g;
+  }
   g.addGroup(front, idx.length - front, 1);
   return g;
 }

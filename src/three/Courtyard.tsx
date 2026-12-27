@@ -1,9 +1,10 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
-import { AdditiveBlending, BackSide, BufferAttribute, BufferGeometry, Color, Object3D, type InstancedMesh, type Points, type PointLight } from 'three';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { AdditiveBlending, BackSide, type Group, type PerspectiveCamera, type Texture, Vector3, BufferAttribute, BufferGeometry, Color, Object3D, type InstancedMesh, type Points, type PointLight } from 'three';
 import { effectiveAnim } from '@/stores/settingsStore';
 import type { Layout } from '@/table/layout';
-import { Decor } from './Decor';
+import { MATTE } from './Baked';
+import { Decor, Surroundings } from './Decor';
 import { lathe, makeArchGeometry } from './geometry';
 import { wake } from './pump';
 import type { Budget } from './quality';
@@ -17,7 +18,7 @@ const ARCHES = 12;
 
 /** The courtyard around the table: arcade, lanterns, cypresses, rug and night sky. */
 export function Courtyard({ l, theme, budget }: { l: Layout; theme: TableTheme; budget: Budget }) {
-  const rug = useMemo(() => rugTexture(theme), [theme]);
+  const rug = useMemo(() => rugTexture(theme, budget.rug), [theme, budget.rug]);
   const tiles = useMemo(() => tileTexture(...theme.floor), [theme]);
   const wall = useMemo(() => tileTexture(...theme.wall), [theme]);
   const glow = useMemo(glowTexture, []);
@@ -31,22 +32,56 @@ export function Courtyard({ l, theme, budget }: { l: Layout; theme: TableTheme; 
     <group>
       <mesh rotation-x={-Math.PI / 2} position-y={FLOOR} receiveShadow>
         <circleGeometry args={[23, 48]} />
-        <meshStandardMaterial map={tiles} roughness={0.8} />
+        <Flat phone={budget.phone} map={tiles} roughness={0.8} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position-y={FLOOR + 0.02} receiveShadow scale={l.portrait ? [0.78, 1.36, 1] : [1.18, 1.14, 1]}>
         <planeGeometry args={[17, 12.8]} />
-        <meshStandardMaterial map={rug} color="#b6b6b6" roughness={0.98} />
+        <Flat phone={budget.phone} map={rug} color="#b6b6b6" roughness={0.98} />
       </mesh>
-      <Sky theme={theme} />
-      {budget.scenery && <Arcade wall={wall} theme={theme} />}
-      {budget.scenery && <Cypresses color={theme.tree} />}
-      {budget.scenery && <Decor l={l} theme={theme} />}
-      <Lanterns theme={theme} glow={glow} count={budget.scenery ? 8 : 4} />
+      <Beyond radius={13.2}>
+        <Sky theme={theme} />
+        {budget.scenery && <Arcade wall={wall} theme={theme} phone={budget.phone} />}
+        {budget.scenery && <Cypresses color={theme.tree} />}
+        {budget.scenery && <Surroundings phone={budget.phone} />}
+      </Beyond>
+      {budget.scenery && <Decor l={l} theme={theme} phone={budget.phone} shadows={budget.shadows > 0 && !budget.phone} />}
+      <Beyond radius={12}>
+        <Lanterns theme={theme} glow={glow} count={budget.scenery ? 8 : 4} />
+      </Beyond>
+      {!budget.phone && <Glow theme={theme} />}
       <TeaGlasses l={l} theme={theme} />
       {budget.dust > 0 && <Dust key={budget.dust} count={budget.dust} glow={glow} color={theme.lantern} />}
     </group>
   );
 }
+
+/** Wide surfaces fill the screen, so on phones they get the cheapest material that still takes shadows. */
+function Flat({ phone, map, color = '#ffffff', roughness }: { phone: boolean; map: Texture; color?: string; roughness: number }) {
+  const tint = useMemo(() => new Color(color).multiplyScalar(MATTE), [color]);
+  return phone ? <meshLambertMaterial key="l" map={map} color={tint} /> : <meshStandardMaterial key="s" map={map} color={color} roughness={roughness} />;
+}
+
+const ray = new Vector3();
+/**
+ * Everything standing at least `radius` away from the table. The seated camera looks down
+ * and sees none of it, so it is only drawn when a corner of the picture reaches that far.
+ */
+function Beyond({ radius, children }: { radius: number; children: ReactNode }) {
+  const g = useRef<Group>(null);
+  useFrame(({ camera }) => {
+    if (!g.current) return;
+    const c = camera as PerspectiveCamera;
+    c.updateMatrixWorld();
+    g.current.visible = CORNERS.some(([x, y]) => {
+      ray.set(x, y, 0.5).unproject(c).sub(c.position);
+      if (ray.y >= -1e-4) return true;
+      const k = (FLOOR - c.position.y) / ray.y;
+      return Math.hypot(c.position.x + ray.x * k, c.position.z + ray.z * k) > radius;
+    });
+  });
+  return <group ref={g}>{children}</group>;
+}
+const CORNERS = [[-1, 1], [1, 1], [-1, -1], [1, -1]] as const;
 
 const SKY = {
   vertex: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -79,7 +114,7 @@ function Sky({ theme }: { theme: TableTheme }) {
   );
 }
 
-function Arcade({ wall, theme }: { wall: ReturnType<typeof tileTexture>; theme: TableTheme }) {
+function Arcade({ wall, theme, phone }: { wall: ReturnType<typeof tileTexture>; theme: TableTheme; phone: boolean }) {
   const ref = useRef<InstancedMesh>(null);
   const w = 2 * RING * Math.tan(Math.PI / ARCHES);
   const geo = useMemo(() => makeArchGeometry(w, 8.4), [w]);
@@ -97,7 +132,7 @@ function Arcade({ wall, theme }: { wall: ReturnType<typeof tileTexture>; theme: 
   return (
     <>
       <instancedMesh ref={ref} args={[geo, undefined, ARCHES]} frustumCulled={false}>
-        <meshStandardMaterial attach="material-0" map={wall} roughness={0.42} />
+        {phone ? <meshLambertMaterial key="l" attach="material-0" map={wall} /> : <meshStandardMaterial key="s" attach="material-0" map={wall} roughness={0.42} />}
         <meshStandardMaterial attach="material-1" color={theme.trim} roughness={0.75} />
       </instancedMesh>
       <mesh position-y={FLOOR + 8.6} rotation-x={Math.PI / 2}>
@@ -132,8 +167,6 @@ function Cypresses({ color }: { color: string }) {
 function Lanterns({ theme, glow, count }: { theme: TableTheme; glow: ReturnType<typeof glowTexture>; count: number }) {
   const cage = useRef<InstancedMesh>(null);
   const core = useRef<InstancedMesh>(null);
-  const a = useRef<PointLight>(null);
-  const b = useRef<PointLight>(null);
   const spots = useMemo(() => Array.from({ length: count }, (_, i) => {
     // Only around the far side: none hang between the viewer and the table.
     const t = Math.PI + (i / (count - 1) - 0.5) * 3.5;
@@ -158,12 +191,6 @@ function Lanterns({ theme, glow, count }: { theme: TableTheme; glow: ReturnType<
     spots.forEach((_, i) => core.current?.setColorAt(i, new Color(tint[i % 4]!)));
     if (core.current?.instanceColor) core.current.instanceColor.needsUpdate = true;
   }, [spots]);
-  useFrame(({ clock }) => {
-    if (effectiveAnim() !== 'full') return;
-    const t = clock.elapsedTime;
-    if (a.current) a.current.intensity = 58 + Math.sin(t * 5.1) * 3 + Math.sin(t * 13.7) * 2.4;
-    if (b.current) b.current.intensity = 52 + Math.sin(t * 6.3 + 2) * 3 + Math.sin(t * 11.1) * 2.4;
-  });
   return (
     <>
       <instancedMesh key={`c${count}`} ref={cage} args={[cageGeo, undefined, count]} frustumCulled={false}>
@@ -177,6 +204,22 @@ function Lanterns({ theme, glow, count }: { theme: TableTheme; glow: ReturnType<
           <spriteMaterial map={glow} color={theme.lantern} transparent opacity={0.42} blending={AdditiveBlending} depthWrite={false} />
         </sprite>
       ))}
+    </>
+  );
+}
+
+/** The warm light the lanterns throw on the table. */
+function Glow({ theme }: { theme: TableTheme }) {
+  const a = useRef<PointLight>(null);
+  const b = useRef<PointLight>(null);
+  useFrame(({ clock }) => {
+    if (effectiveAnim() !== 'full') return;
+    const t = clock.elapsedTime;
+    if (a.current) a.current.intensity = 58 + Math.sin(t * 5.1) * 3 + Math.sin(t * 13.7) * 2.4;
+    if (b.current) b.current.intensity = 52 + Math.sin(t * 6.3 + 2) * 3 + Math.sin(t * 11.1) * 2.4;
+  });
+  return (
+    <>
       <pointLight ref={a} position={[-8.5, 4.2, -6]} color={theme.lantern} intensity={58} distance={26} />
       <pointLight ref={b} position={[8.8, 4, -4.5]} color={theme.lantern} intensity={52} distance={26} />
     </>

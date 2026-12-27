@@ -54,6 +54,7 @@ function Hud({ view }: { view: PlayerView }) {
   const { muted, set } = useSettings();
   const wide = useLayout((s) => !s.l.portrait || s.l.w > 620);
   const roomy = useLayout((s) => s.l.w > 720);
+  const spacious = useLayout((s) => s.l.w > 1000);
   const open = useUi((s) => s.open);
   const us = teamOf(view.you);
   const good = mode === 'guest' ? net?.step === 'joined' : signal;
@@ -77,7 +78,9 @@ function Hud({ view }: { view: PlayerView }) {
         )}
         {wide && <IconBtn label={t(muted ? 'unmute' : 'mute')} onClick={() => set({ muted: !muted })}>{muted ? <VolumeX /> : <Volume2 />}</IconBtn>}
         {wide && <IconBtn label={t('settings')} onClick={() => open('settings')}><Cog /></IconBtn>}
-        <IconBtn label={t(mode === 'solo' ? 'pause' : 'leaveRoom')} onClick={() => open('menu')}>{mode === 'solo' ? <Pause /> : <LogOut className="flip" />}</IconBtn>
+        {mode === 'solo' ? <IconBtn label={t('pause')} onClick={() => open('menu')}><Pause /></IconBtn> : spacious
+          ? <Btn size="small" aria-label={t('leaveRoom')} onClick={() => open('menu')}><LogOut className="flip" />{t('leave')}</Btn>
+          : <IconBtn label={t('leaveRoom')} onClick={() => open('menu')}><LogOut className="flip" /></IconBtn>}
       </div>
     </header>
   );
@@ -154,8 +157,10 @@ function Actions({ view }: { view: PlayerView }) {
   const { hints, reactions } = useSettings();
   const { overlay, open } = useUi();
   const place = l.portrait
-    ? { right: 8 + l.insets.right, top: l.h - l.insets.bottom - l.handH + 2 }
-    : { right: 12 + l.insets.right, bottom: 12 + l.insets.bottom, flexDirection: 'column' as const };
+    ? l.badge.h > 0
+      ? { left: 8 + l.insets.left, bottom: Math.max(10, (l.insets.bottom - 46) / 2), gap: 5 }
+      : { right: 8 + l.insets.right, top: l.h - l.insets.bottom - l.handH + 2 }
+    : { right: 12 + l.insets.right, bottom: 12 + Math.max(l.insets.bottom, l.badge.h), flexDirection: 'column' as const };
   return (
     <div className="actions" style={place}>
       {mode === 'solo' && hints && (

@@ -6,6 +6,8 @@ import { NetError, type Link, type NetErrorKind, type Network } from './transpor
 
 export type GuestStatus =
   | { step: 'connecting' }
+  /** The room does not answer yet: its host may be in another app, sending the invitation. */
+  | { step: 'waiting' }
   | { step: 'greeting'; info: RoomInfo }
   | { step: 'joined' }
   | { step: 'reconnecting'; until: number }
@@ -48,11 +50,17 @@ export interface GuestOptions {
   tokens: TokenStore;
   onStatus: (s: GuestStatus) => void;
   onMessage: (m: HostMessage) => void;
+  /** How long to look for a room that was lost during play. */
   retryFor?: number;
+  /** How long to wait for a room that does not answer the first time. */
+  waitFor?: number;
 }
 
 const PING_EVERY = 4000;
 const SILENCE_LIMIT = 14_000;
+/** After waking up, an answer has to come this fast or the connection counts as dead. */
+const PROBE = 4000;
+const NAP = 9000;
 
 /** A friend's side of the room: sends intentions, shows what the host confirms. */
 export class RoomGuest {
@@ -65,6 +73,8 @@ export class RoomGuest {
   private dialing = false;
   private done = false;
   private until = 0;
+  private beatAt = 0;
+  private probe: ReturnType<typeof setTimeout> | null = null;
   rev = 0;
 
   constructor(private opts: GuestOptions) {
@@ -73,12 +83,26 @@ export class RoomGuest {
 
   async connect(): Promise<void> {
     this.opts.onStatus({ step: 'connecting' });
-    try {
-      await this.dial();
-    } catch (e) {
-      this.fail(e instanceof NetError ? e.kind : 'network');
+    this.beatAt = Date.now();
+    const giveUp = Date.now() + (this.opts.waitFor ?? 180_000);
+    for (;;) {
+      try {
+        return await this.dial();
+      } catch (e) {
+        if (this.done) return;
+        const kind = e instanceof NetError ? e.kind : 'network';
+        if ((kind !== 'notFound' && kind !== 'timeout') || Date.now() >= giveUp) return this.fail(kind);
+        this.opts.onStatus({ step: 'waiting' });
+        await new Promise<void>((r) => {
+          this.nudge = r;
+          setTimeout(r, 2500);
+        });
+        if (this.done) return;
+      }
     }
   }
+  /** Cuts the pause between two attempts short. */
+  private nudge: (() => void) | null = null;
 
   private async dial(): Promise<void> {
     if (this.dialing || this.done) return;
@@ -146,19 +170,35 @@ export class RoomGuest {
 
   /** Call when the tab becomes visible or the network returns. */
   wake(): void {
-    if (this.done || !this.sid) return;
-    if (this.link) this.send({ type: 'REQUEST_RESYNC' });
-    else this.tryAgain(0);
+    if (this.done) return;
+    if (!this.sid) return this.nudge?.();
+    if (!this.link) return this.tryAgain(0);
+    this.send({ type: 'REQUEST_RESYNC' });
+    const { link } = this;
+    const asked = Date.now();
+    if (this.probe) clearTimeout(this.probe);
+    this.probe = setTimeout(() => this.link === link && this.heard < asked && this.hangUp(), PROBE);
+  }
+
+  private hangUp(): void {
+    const l = this.link;
+    if (!l) return;
+    l.onClose = null;
+    l.close();
+    this.lost();
   }
 
   private heartbeat(): void {
+    const now = Date.now();
+    const slept = this.beatAt > 0 && now - this.beatAt > NAP;
+    this.beatAt = now;
     if (!this.link) return;
-    if (Date.now() - this.heard > SILENCE_LIMIT) {
-      const l = this.link;
-      l.onClose = null;
-      l.close();
-      return this.lost();
+    if (slept) {
+      // Our own timers stood still, so the silence says nothing about the host.
+      this.heard = Math.max(this.heard, now - SILENCE_LIMIT + PROBE);
+      return this.wake();
     }
+    if (now - this.heard > SILENCE_LIMIT) return this.hangUp();
     this.send({ type: 'PING' });
   }
 
@@ -167,7 +207,7 @@ export class RoomGuest {
     if (this.done) return;
     // Lost before sitting down: nothing to restore.
     if (!this.sid) return this.fail('network');
-    if (!this.until) this.until = Date.now() + (this.opts.retryFor ?? 60_000);
+    if (!this.until) this.until = Date.now() + (this.opts.retryFor ?? 180_000);
     this.opts.onStatus({ step: 'reconnecting', until: this.until });
     this.tryAgain(300);
   }
@@ -202,6 +242,8 @@ export class RoomGuest {
     this.done = true;
     if (this.beat) clearInterval(this.beat);
     if (this.retry) clearTimeout(this.retry);
+    if (this.probe) clearTimeout(this.probe);
+    this.nudge?.();
     if (this.link) {
       this.link.onClose = null;
       this.link.close();
