@@ -21,11 +21,12 @@ class Client {
   statuses: GuestStatus[] = [];
   messages: HostMessage[] = [];
   store = tokens();
+  waitFor = 0;
   guest!: RoomGuest;
   constructor(private net: FakeNetwork, private code: string, private name: string) {}
   async open() {
     this.guest = new RoomGuest({
-      network: this.net, code: this.code, tokens: this.store, retryFor: 5000,
+      network: this.net, code: this.code, tokens: this.store, retryFor: 5000, waitFor: this.waitFor,
       onStatus: (s) => this.statuses.push(s),
       onMessage: (m) => {
         this.messages.push(m);
@@ -137,6 +138,30 @@ describe('lobby', () => {
     const { client } = await setup({ humans: 3 });
     const c = await client('A').open();
     expect(c.status).toMatchObject({ step: 'greeting', info: { hostName: 'Host', humans: 3, connected: 1 } });
+  });
+  it('waits for a room whose host is away, then walks in', async () => {
+    const { net, host } = await setup();
+    const room = net.rooms.get(host.code)!;
+    net.rooms.delete(host.code);
+    const c = new Client(net, host.code, 'A');
+    c.waitFor = 60_000;
+    void c.open();
+    await tick(6000);
+    expect(c.status).toEqual({ step: 'waiting' });
+    net.rooms.set(host.code, room);
+    await tick(3000);
+    expect(c.status).toMatchObject({ step: 'greeting' });
+  });
+  it('keeps everybody seated when the host itself was asleep', async () => {
+    const { net, client, last } = await setup();
+    const c = await client('A').join();
+    expect(last().room.seats.filter((s) => s.link === 'online' && s.kind === 'human')).toHaveLength(2);
+    // The page was frozen: the clock moves on, timers do not run.
+    vi.setSystemTime(Date.now() + 90_000);
+    await tick(4000);
+    expect(net.rooms.size).toBe(1);
+    expect(last().room.seats.filter((s) => s.link === 'online' && s.kind === 'human')).toHaveLength(2);
+    expect(c.status).toMatchObject({ step: 'joined' });
   });
   it('fails for unknown rooms without creating one', async () => {
     const { net } = await setup();

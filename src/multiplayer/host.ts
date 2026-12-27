@@ -11,6 +11,10 @@ import {
 import { NetError, type HostTransport, type Link, type Network } from './transport';
 
 export const RECONNECT_GRACE = 30_000;
+/** Before the game starts nobody is kept waiting, so an empty chair is held longer. */
+export const LOBBY_GRACE = 120_000;
+/** Timers stopping for longer than this means our own tab or phone was asleep. */
+const NAP = 7000;
 const SILENCE_LIMIT = 14_000;
 const REACTION_COOLDOWN = 1500;
 const MAX_LINKS = 12;
@@ -231,8 +235,27 @@ export class RoomHost {
     this.broadcast();
   }
 
+  private beatAt = Date.now();
+  private grace(): number {
+    return this.status === 'match' ? RECONNECT_GRACE : LOBBY_GRACE;
+  }
+
+  /** The host's phone woke up or the network came back. */
+  wake(): void {
+    this.transport?.wake?.();
+    this.heartbeat();
+  }
+
   private heartbeat(): void {
     const now = Date.now();
+    const slept = now - this.beatAt;
+    this.beatAt = now;
+    if (slept > NAP) {
+      // We were the ones who went quiet: nobody else may lose their seat for it.
+      for (const c of this.conns.values()) c.heard = now;
+      for (const p of this.players.values()) if (p.lostAt && !p.takenOver) p.lostAt = now;
+      this.transport?.wake?.();
+    }
     for (const c of [...this.conns.values()]) {
       if (now - c.heard > SILENCE_LIMIT) {
         c.link.onClose = null;
@@ -242,7 +265,7 @@ export class RoomHost {
     }
     let changed = false;
     for (const p of [...this.players.values()]) {
-      if (!p.lostAt || p.takenOver || now - p.lostAt < RECONNECT_GRACE) continue;
+      if (!p.lostAt || p.takenOver || now - p.lostAt < this.grace()) continue;
       if (this.status === 'match') {
         p.takenOver = true;
         this.driver?.refresh();
@@ -553,7 +576,7 @@ export class RoomHost {
       seat, kind: 'human', playerId: p.id, name: p.name, avatar: p.avatar, ready: p.ready, host: p.isHost,
       link: p.takenOver ? 'takenOver' : p.lostAt ? 'lost' : 'online', wantsRematch: p.wantsRematch,
     };
-    if (info.link === 'lost') info.lostMs = Math.max(0, RECONNECT_GRACE - (Date.now() - p.lostAt));
+    if (info.link === 'lost') info.lostMs = Math.max(0, this.grace() - (Date.now() - p.lostAt));
     return info;
   }
 

@@ -10,7 +10,7 @@ import type { Layout } from '@/table/layout';
 import { SYMBOL_ORDER, symbolSpot } from '@/table/symbols';
 import { pulse } from './fx';
 import { makeSuitGeometry } from './geometry';
-import { timeline, wake } from './pump';
+import { timeline, moved, wake } from './pump';
 import { glowTexture } from './textures';
 
 const symbolScale = (l: Layout) => (l.portrait ? 0.62 : 0.58);
@@ -114,7 +114,9 @@ export function TrumpSymbols({ l }: { l: Layout }) {
       g.rotation.y += (turn - g.rotation.y) * 0.12;
       moving ||= hot && full;
     }
-    if (moving) wake(100);
+    if (!moving) return;
+    moved();
+    wake(100);
   });
 
   if (!stage) return null;

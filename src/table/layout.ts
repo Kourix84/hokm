@@ -1,4 +1,5 @@
 import { PerspectiveCamera, Vector3 } from 'three';
+import type { Badge } from './badge';
 
 /**
  * Where everything sits. World units: the table top is y = 0, the viewer sits at +z.
@@ -34,6 +35,8 @@ export interface Layout {
   /** Pixel height reserved for the hand and the controls above it. */
   handH: number;
   insets: Insets;
+  /** Corner at the bottom right that belongs to the web host's badge; zero without one. */
+  badge: Badge;
   /** Scale of cards lying on the table. */
   tableScale: number;
 }
@@ -65,9 +68,12 @@ export function rim(a: number, b: number, t: number, grow = 0): [number, number]
 /** Table directions for seats relative to the viewer: bottom, right, top, left. */
 export const DIR: readonly [number, number][] = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 
-export function computeLayout(w: number, h: number, insets: Insets, big = false): Layout {
+export function computeLayout(w: number, h: number, edges: Insets, big = false, badge: Badge = { w: 0, h: 0 }): Layout {
   const aspect = w / h;
   const portrait = aspect < 0.85;
+  // Upright, the hand moves above the badge and the small buttons sit next to it.
+  const docked = portrait && badge.h > 0;
+  const insets = docked ? { ...edges, bottom: Math.max(edges.bottom, badge.h + 6) } : edges;
   const wide = clamp((aspect - 0.7) / 0.8, 0, 1);
   const a = mix(3.7, 6.3, wide);
   const b = mix(4.6, 4.0, wide);
@@ -78,7 +84,7 @@ export function computeLayout(w: number, h: number, insets: Insets, big = false)
   else cardW = clamp(Math.min(h * 0.2, innerW / 7), 66, 190);
   if (big) cardW *= portrait ? 1 : 1.08;
   const cardH = cardW * 1.4;
-  const handH = portrait ? cardH * 1.52 + 58 : cardH * 0.92 + 26;
+  const handH = portrait ? cardH * 1.52 + (docked ? 44 : 58) : cardH * 0.92 + 26;
 
   const fov = 34;
   const cam = new PerspectiveCamera(fov, aspect, 0.5, 120);
@@ -138,7 +144,7 @@ export function computeLayout(w: number, h: number, insets: Insets, big = false)
   settle(far);
   cam.updateProjectionMatrix();
   return {
-    w, h, portrait, a, b, cam, cardW, handH, insets,
+    w, h, portrait, a, b, cam, cardW, handH, insets, badge,
     camera: { pos: cam.position.clone(), target: target.clone(), fov },
     tableScale: mix(1.08, 1.2, wide),
   };
@@ -162,7 +168,7 @@ export function lobbyLayout(l: Layout): Layout {
   if (!out) {
     const i = l.insets;
     const insets = l.portrait ? { left: i.left + 10, right: i.right + 10, top: i.top - 40, bottom: i.bottom + l.h * 0.5 - l.handH + 52 } : { ...i, left: i.left + 16, right: i.right + lobbyPanel(l) / 2 + 16, bottom: i.bottom - l.handH + 66 };
-    out = { ...computeLayout(l.w, l.h, insets), cardW: l.cardW, handH: l.handH };
+    out = { ...computeLayout(l.w, l.h, insets), cardW: l.cardW, handH: l.handH, badge: l.badge };
     lobbyCache.set(l, out);
   }
   return out;
@@ -176,13 +182,21 @@ export const gutter = (w: number): number => clamp(w * 0.1, 64, 150);
 export function handSlots(l: Layout, n: number, lifted = -1): HandSlot[] {
   const { cardW: cw, insets } = l;
   const ch = cw * 1.4;
-  const cx = l.w / 2 + (insets.left - insets.right) / 2;
   // Landscape keeps a gutter on both sides for the action buttons.
-  const avail = l.w - insets.left - insets.right - (l.portrait ? 24 : 2 * gutter(l.w));
+  const side = l.portrait ? 12 : gutter(l.w);
+  const left = insets.left + side;
+  const right = l.w - insets.right - side;
+  const middle = (left + right) / 2;
+  const limit = l.portrait || !l.badge.w ? right : Math.min(right, l.w - l.badge.w - 10);
+  // Next to the badge the fan may use the free side of the screen instead.
+  const avail = limit - (limit < right ? insets.left + 16 : left);
   const slots: HandSlot[] = [];
   const row = (count: number, y: number, which: 0 | 1, from: number) => {
-    const step = count > 1 ? Math.min(cw * (l.portrait ? 0.8 : 0.66), (avail - cw) / (count - 1)) : 0;
     const arc = l.portrait ? 0.018 : 0.03;
+    // Tilted cards are wider than they look: their corners stick out at both ends.
+    const lean = limit < right ? (ch / 2) * Math.sin(((count - 1) / 2) * arc) : 0;
+    const step = count > 1 ? Math.min(cw * (l.portrait ? 0.8 : 0.66), (avail - cw - 2 * lean) / (count - 1)) : 0;
+    const cx = Math.min(middle, limit - lean - (cw + step * (count - 1)) / 2);
     for (let i = 0; i < count; i++) {
       const k = i - (count - 1) / 2;
       const spread = lifted >= from && lifted < from + count && from + i !== lifted ? Math.sign(from + i - lifted) * Math.min(cw * 0.1, 9) : 0;

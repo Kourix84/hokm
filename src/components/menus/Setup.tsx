@@ -154,8 +154,9 @@ export function JoinRoom() {
   }
   if (net) {
     return (
-      <Sheet title={t('joinTitle')} size="narrow" back onClose={leave}>
-        <p className="loading" role="status">{t('connecting')}</p>
+      <Sheet title={t(net.step === 'waiting' ? 'waitTitle' : 'joinTitle')} size="narrow" back onClose={leave} {...(net.step === 'waiting' ? { foot: <Btn onClick={leave}>{t('returnHome')}</Btn> } : {})}>
+        <p className="loading" role="status">{t(net.step === 'waiting' ? 'waitLine' : 'connecting', { code: useUi.getState().code })}</p>
+        {net.step === 'waiting' && <p className="note">{t('waitHelp')}</p>}
       </Sheet>
     );
   }

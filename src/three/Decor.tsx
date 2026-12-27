@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { BufferAttribute, BufferGeometry, Color, IcosahedronGeometry, Object3D, Shape, ShapeGeometry, SphereGeometry, type InstancedMesh, type Matrix4 } from 'three';
 import type { Layout } from '@/table/layout';
+import { Baked } from './Baked';
 import { lathe } from './geometry';
 import { wake } from './pump';
 import { canvasTexture } from './textures';
@@ -12,18 +13,27 @@ const ARCHES = 12;
 const GLASS = ['#d2352f', '#1b8a83', '#f2bd45', '#2f62b8', '#e8752b', '#3f9a56'];
 const dummy = new Object3D();
 
-/** Teahouse things around the table: samovars, a valve radio, geraniums, coloured windows and a string of bulbs. */
-export function Decor({ l, theme }: { l: Layout; theme: TableTheme }) {
-  const side = l.a + 2.85;
+/** Along the arcade: coloured windows, a string of bulbs and geraniums. */
+export function Surroundings({ phone }: { phone: boolean }) {
   return (
     <>
       <Windows />
       <Bulbs />
-      <Geraniums />
-      <Stand at={[side, -2.1]} theme={theme} cloth="#c42b2b"><Samovar /></Stand>
-      <Stand at={[-side, -2]} theme={theme} cloth="#17717a" turn={0.62}><Radio /></Stand>
-      <Stand at={[1.7, -(l.b + 4)]} theme={theme} cloth="#c42b2b" turn={0.2}><Samovar /></Stand>
-      <Stand at={[-3.4, -(l.b + 4)]} theme={theme} cloth="#f2bd45" turn={0.3}><Radio /></Stand>
+      <Geraniums phone={phone} />
+    </>
+  );
+}
+
+/** Teahouse things around the table: samovars and valve radios. */
+export function Decor({ l, theme, phone, shadows }: { l: Layout; theme: TableTheme; phone: boolean; shadows: boolean }) {
+  const side = l.a + 2.85;
+  const how = { theme, phone, shadows };
+  return (
+    <>
+      <Stand at={[side, -2.1]} {...how} cloth="#c42b2b"><Samovar /></Stand>
+      <Stand at={[-side, -2]} {...how} cloth="#17717a" turn={0.62}><Radio /></Stand>
+      <Stand at={[1.7, -(l.b + 4)]} {...how} cloth="#c42b2b" turn={0.2}><Samovar /></Stand>
+      <Stand at={[-3.4, -(l.b + 4)]} {...how} cloth="#f2bd45" turn={0.3}><Radio /></Stand>
     </>
   );
 }
@@ -144,7 +154,7 @@ const potAt = (i: number): [number, number, number] => {
 };
 
 /** Geranium pots at the foot of every pillar. */
-function Geraniums() {
+function Geraniums({ phone }: { phone: boolean }) {
   const pot = useMemo(() => lathe([[0.001, 0], [0.34, 0], [0.46, 0.66], [0.54, 0.66], [0.55, 0.86], [0.46, 0.86], [0.44, 0.72], [0.001, 0.72]], 14), []);
   const leaf = useMemo(() => new IcosahedronGeometry(0.6, 1), []);
   const bloom = useMemo(() => new IcosahedronGeometry(0.16, 0), []);
@@ -158,17 +168,18 @@ function Geraniums() {
   }, (n) => (Math.floor(n / 7) % 3 === 1 ? '#f28aa0' : '#d8302c'));
   return (
     <>
-      <instancedMesh ref={pots} args={[pot, undefined, POTS]} frustumCulled={false}><meshStandardMaterial roughness={0.85} /></instancedMesh>
-      <instancedMesh ref={leaves} args={[leaf, undefined, POTS]} frustumCulled={false}><meshStandardMaterial roughness={0.9} flatShading /></instancedMesh>
-      <instancedMesh ref={blooms} args={[bloom, undefined, POTS * 7]} frustumCulled={false}><meshStandardMaterial roughness={0.7} flatShading /></instancedMesh>
+      <instancedMesh ref={pots} args={[pot, undefined, POTS]} frustumCulled={false}>{phone ? <meshLambertMaterial /> : <meshStandardMaterial roughness={0.85} />}</instancedMesh>
+      <instancedMesh ref={leaves} args={[leaf, undefined, POTS]} frustumCulled={false}>{phone ? <meshLambertMaterial flatShading /> : <meshStandardMaterial roughness={0.9} flatShading />}</instancedMesh>
+      <instancedMesh ref={blooms} args={[bloom, undefined, POTS * 7]} frustumCulled={false}>{phone ? <meshLambertMaterial flatShading /> : <meshStandardMaterial roughness={0.7} flatShading />}</instancedMesh>
     </>
   );
 }
 
 /** Low eight-sided table with a cloth, to put things on. */
-function Stand({ at, theme, cloth, turn = 0, children }: { at: [number, number]; theme: TableTheme; cloth: string; turn?: number; children: React.ReactNode }) {
+function Stand({ at, theme, phone, shadows, cloth, turn = 0, children }: { at: [number, number]; theme: TableTheme; phone: boolean; shadows: boolean; cloth: string; turn?: number; children: React.ReactNode }) {
   return (
     <group position={[at[0], FLOOR, at[1]]} rotation-y={turn}>
+      <Baked key={theme.wood[2]} shadows={shadows} matte={phone}>
       <mesh position-y={0.8} castShadow>
         <cylinderGeometry args={[1.02, 0.86, 1.6, 8]} />
         <meshStandardMaterial color={theme.wood[2]} roughness={0.7} flatShading />
@@ -182,6 +193,7 @@ function Stand({ at, theme, cloth, turn = 0, children }: { at: [number, number];
         <meshStandardMaterial color="#fbf0d6" roughness={0.95} />
       </mesh>
       <group position-y={1.72}>{children}</group>
+      </Baked>
     </group>
   );
 }

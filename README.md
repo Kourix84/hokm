@@ -64,6 +64,14 @@ The browsers talk to each other directly over WebRTC, using
 [PeerJS](https://peerjs.com). The free public PeerServer introduces them to each
 other. After that, game messages do not pass through it.
 
+When two networks do not allow a direct connection, the game switches to a relay by
+itself: free public MQTT brokers (EMQX and HiveMQ) pass the messages on. Anyone can
+listen to such a broker, so every message is encrypted between the guest and the host
+with a fresh key. No account or key is needed. See `src/multiplayer/relay.ts`.
+
+A phone pauses the page while its owner is in another app, for example to send the
+invitation. Guests then see a waiting screen and get in once the host is back.
+
 The host's browser deals, checks every move and sends each guest only what that
 guest may see: their own cards and the number of cards others hold.
 
@@ -71,24 +79,29 @@ What this does not protect against:
 
 - **A dishonest host.** All the cards are in the host's browser, and someone with
   technical skill could look at them or change the deal. Play with people you trust.
-- **A public server outage.** If PeerServer is down, no new rooms can be opened or
-  joined. Solo is not affected.
+- **A public server outage.** PeerServer and the brokers are free services without a
+  guarantee. Rooms work while at least one of them does. Solo is not affected.
 
 The return ticket that gives a guest their seat back is stored only in that guest's
 browser. It is never part of the invitation link.
 
 ## When a friend cannot connect
 
-1. Check that the host's tab is still open, and compare the room code.
+1. Ask the host to open the game page again, and compare the room code.
 2. Reload the page on both sides, so everyone has the same version.
 3. Switch between Wi-Fi and mobile data, and turn off any VPN.
 4. Let someone else create the room.
 
-Some company, school and mobile networks block direct connections. A relay (TURN)
-server is then the only way through. The game uses the PeerJS defaults, which may not
-be enough on strict networks. You can add your own relay in `OPTIONS` in
-`src/multiplayer/peer.ts`. Everything in that file is visible to every visitor, so
-use only credentials that are short-lived or meant to be public.
+You can add a TURN server of your own in `OPTIONS` in `src/multiplayer/peer.ts`.
+Everything in that file is visible to every visitor, so use only credentials that are
+short-lived or meant to be public.
+
+## The Netlify badge
+
+Free Netlify sites show a "Powered by Netlify" button in the bottom right corner. It
+takes every tap there, so the game moves its own buttons out of the way
+(`src/table/badge.ts`). Where your plan allows it, you can switch the badge off under
+*Project configuration > General*.
 
 ## Make it yours
 

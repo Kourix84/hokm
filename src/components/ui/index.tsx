@@ -103,10 +103,10 @@ export function Sheet({ title, onClose, back, children, foot, size = '', dim = f
   );
 }
 
-export function Ask({ text, yes, no, danger, onYes, onNo }: { text: string; yes: string; no: string; danger?: boolean; onYes: () => void; onNo: () => void }) {
+export function Ask({ text, more, yes, no, danger, onYes, onNo }: { text: string; more?: string; yes: string; no: string; danger?: boolean; onYes: () => void; onNo: () => void }) {
   return (
     <Sheet title={text} size="narrow" dim onClose={onNo} foot={<><Btn onClick={onNo}>{no}</Btn><Btn kind={danger ? 'danger' : 'primary'} onClick={onYes}>{yes}</Btn></>}>
-      <span />
+      {more ? <p>{more}</p> : <span />}
     </Sheet>
   );
 }

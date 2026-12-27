@@ -3,11 +3,15 @@ import { PEER_PREFIX } from './protocol';
 import { NetError, type HostTransport, type Link, type Network } from './transport';
 
 /**
- * PeerJS defaults: the public PeerServer Cloud plus its STUN/TURN entries.
- * To use your own TURN relay, add `config: { iceServers: [...] }` here.
+ * The public PeerServer Cloud introduces two browsers; STUN tells them their own address.
+ * PeerJS also lists TURN relays by default, but those hosts no longer exist: pairs that
+ * need one use relay.ts instead. A TURN server of your own can be added to `iceServers`.
  * Anything placed in this file ships to every browser: never use long-lived private credentials.
  */
-const OPTIONS: PeerOptions = { debug: 0 };
+const OPTIONS: PeerOptions = {
+  debug: 0,
+  config: { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }], sdpSemantics: 'unified-plan' },
+};
 
 const OPEN_TIMEOUT = 15_000;
 const JOIN_TIMEOUT = 15_000;
@@ -85,9 +89,15 @@ export const peerNetwork: Network = {
     const peer = await createPeer(PEER_PREFIX + code);
     let gone = false;
     let wait = 1000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reconnect = () => {
+      clearTimeout(timer);
+      if (!gone && !peer.destroyed && peer.disconnected) peer.reconnect();
+    };
     const transport: HostTransport = {
       onLink: null,
       onSignal: null,
+      wake: reconnect,
       destroy() {
         gone = true;
         setTimeout(() => peer.destroy(), 250);
@@ -106,18 +116,21 @@ export const peerNetwork: Network = {
     peer.on('disconnected', () => {
       if (gone) return;
       transport.onSignal?.(false);
-      setTimeout(() => {
-        if (!gone && !peer.destroyed && peer.disconnected) peer.reconnect();
-      }, wait);
+      clearTimeout(timer);
+      timer = setTimeout(reconnect, wait);
       wait = Math.min(wait * 2, 15_000);
     });
     peer.on('error', () => undefined);
     return transport;
   },
 
-  async join(code) {
+  async join(code, signal) {
     const peer = await createPeer();
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        peer.destroy();
+        return reject(new NetError('timeout'));
+      }
       const conn = peer.connect(PEER_PREFIX + code, { reliable: true, serialization: 'json' });
       const fail = (kind: ConstructorParameters<typeof NetError>[0]) => {
         clearTimeout(timer);
@@ -126,6 +139,7 @@ export const peerNetwork: Network = {
       };
       const timer = setTimeout(() => fail('timeout'), JOIN_TIMEOUT);
       let open = false;
+      signal?.addEventListener('abort', () => !open && fail('timeout'));
       peer.on('error', (e) => {
         if (!open) fail(e.type === 'peer-unavailable' ? 'notFound' : 'network');
       });

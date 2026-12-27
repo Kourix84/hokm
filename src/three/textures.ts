@@ -206,8 +206,9 @@ export function woodTexture(t: TableTheme): CanvasTexture {
   return tex;
 }
 
-export function rugTexture(t: TableTheme): CanvasTexture {
-  return canvasTexture(1024, 768, (ctx) => {
+export function rugTexture(t: TableTheme, fine: 1 | 2): CanvasTexture {
+  return canvasTexture(1024 * fine, 768 * fine, (ctx) => {
+    ctx.scale(fine, fine);
     const [main, dark, gold] = t.rug;
     ctx.fillStyle = dark;
     ctx.fillRect(0, 0, 1024, 768);
@@ -220,7 +221,7 @@ export function rugTexture(t: TableTheme): CanvasTexture {
     }
     ctx.strokeRect(98, 98, 828, 572);
     starCross(ctx, 102, 102, 820, 564, 68, { star: main, cross: dark, strap: gold, core: dark, width: 2 });
-    speckle(ctx, 1024, 768, 18, 2);
+    speckle(ctx, 1024 * fine, 768 * fine, 18, 2);
   });
 }
 

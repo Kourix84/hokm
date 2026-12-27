@@ -13,8 +13,8 @@ import { Celebrations } from './Celebrations';
 import { Courtyard } from './Courtyard';
 import { pulse } from './fx';
 import { Medallions } from './Medallions';
-import { startPump, wake } from './pump';
-import { guessLevel, makeMonitor, useAutoLevel, useBudget, type Budget } from './quality';
+import { startPump, takeStale, wake } from './pump';
+import { guessLevel, makeMonitor, sharpness, useAutoLevel, useBudget, type Budget } from './quality';
 import { Table } from './Table';
 import { CardSkins, frameTexture } from './textures';
 import { THEMES, type TableTheme } from './theme';
@@ -30,15 +30,16 @@ export default function Scene() {
   const theme = THEMES[themeId];
   if (useAutoLevel.getState().level === null) useAutoLevel.setState({ level: guessLevel() });
   const budget = useBudget();
+  const { ease, software } = useAutoLevel();
 
   return (
     <Canvas
       className="scene"
       frameloop="demand"
-      dpr={[1, budget.dpr]}
-      shadows={budget.shadows > 0 ? { type: PCFShadowMap } : false}
+      dpr={sharpness(budget, l.w, l.h, devicePixelRatio, ease)}
+      shadows={budget.shadows > 0 ? { type: PCFShadowMap, autoUpdate: false } : false}
       camera={{ fov: 36, near: 0.5, far: 120, position: [-3.6, 1.15, 2.6] }}
-      gl={{ antialias: budget.level !== 'low', powerPreference: 'high-performance', toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.12 }}
+      gl={{ antialias: !software, powerPreference: 'high-performance', toneMapping: ACESFilmicToneMapping, toneMappingExposure: 1.12 }}
       onCreated={({ gl }) => {
         gl.domElement.addEventListener('webglcontextlost', (e) => {
           e.preventDefault();
@@ -89,8 +90,12 @@ function Pump({ budget }: { budget: Budget }) {
       return screen === 'game' || screen === 'lobby' ? fps.current : fps.current === 0 ? 30 : 60;
     });
   }, [invalidate]);
-  useEffect(() => wake(600), [budget.level]);
-  useFrame((_, dt) => monitor(dt));
+  useEffect(() => wake(600), [budget.level, budget.shadows]);
+  useFrame(({ gl }, dt) => {
+    monitor(dt);
+    // Shadows are half of the work, and most frames only move a light or the camera.
+    if (takeStale()) gl.shadowMap.needsUpdate = true;
+  }, -1);
   return null;
 }
 

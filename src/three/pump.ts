@@ -6,14 +6,31 @@ import gsap from 'gsap';
  */
 let busyUntil = 0;
 let running = 0;
+let stale = true;
 
 export function wake(ms = 600): void {
+  // Short calls are fades and glows. Longer ones announce a change in the scene itself.
+  if (ms >= 200) stale = true;
   busyUntil = Math.max(busyUntil, performance.now() + ms);
+}
+
+/** Something that casts a shadow has moved. */
+export function moved(): void {
+  stale = true;
+}
+/** Whether the shadows have to be drawn again. Asking clears the flag. */
+export function takeStale(): boolean {
+  const was = stale;
+  stale = false;
+  return was;
 }
 
 /** Runs a GSAP timeline and keeps the canvas drawing for as long as it lasts. */
 export function timeline(vars: gsap.TimelineVars = {}): gsap.core.Timeline {
-  return gsap.timeline({ ...vars, onUpdate: () => wake(120) });
+  return gsap.timeline({ ...vars, onUpdate: () => {
+    moved();
+    wake(120);
+  } });
 }
 
 export function startPump(invalidate: () => void, idleFps: () => number): () => void {
