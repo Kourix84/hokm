@@ -1,0 +1,185 @@
+import { Bot, User, UserPlus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { Difficulty, Seat, Target } from '@/game';
+import { useT, type Key } from '@/i18n';
+import { CODE_LENGTH, DEFAULT_CONFIG, codeFromText, isRoomCode, type HumanCount, type RoomConfig, type TurnSeconds } from '@/multiplayer/protocol';
+import { createRoom, leave, loadSolo, openRoom, sitDown, startSolo } from '@/session/controller';
+import type { Pace } from '@/session/timing';
+import { useGame } from '@/stores/gameStore';
+import { useProfile } from '@/stores/profileStore';
+import { useSettings } from '@/stores/settingsStore';
+import { useUi } from '@/stores/uiStore';
+import { Avatar, AvatarPicker, Btn, Choice, Sheet, ThemePicker, Toggle, type Option } from '../ui';
+
+const toMenu = () => useUi.getState().go('menu');
+
+export function useOptions() {
+  const { t } = useT();
+  return {
+    difficulty: (['easy', 'medium', 'hard', 'expert'] as const).map((v) => ({ value: v, label: t(v) })),
+    target: ([3, 5, 7] as const).map((v) => ({ value: v, label: t(v === 3 ? 'quick' : v === 5 ? 'mediumLen' : 'classic'), info: t('firstTo', { n: v }) })),
+    pace: (['relaxed', 'normal', 'fast', 'instant'] as const).map((v) => ({ value: v, label: t(v) })),
+    timer: ([0, 15, 30, 45, 60] as const).map((v) => ({ value: v, label: v ? t('seconds', { n: v }) : t('unlimited') })),
+  } satisfies { difficulty: Option<Difficulty>[]; target: Option<Target>[]; pace: Option<Pace>[]; timer: Option<TurnSeconds>[] };
+}
+
+export function SoloSetup() {
+  const { t } = useT();
+  const o = useOptions();
+  const s = useSettings();
+  const [saved] = useState(() => !!loadSolo());
+  return (
+    <Sheet title={t('soloTitle')} back onClose={toMenu} foot={<Btn kind="primary" onClick={() => startSolo({ difficulty: s.difficulty, target: s.target, pace: s.pace })}>{t('startGame')}</Btn>}>
+      <div>
+        <Choice label={t('difficulty')} value={s.difficulty} options={o.difficulty} onChange={(difficulty) => s.set({ difficulty })} />
+        <p className="note" style={{ marginTop: '.6rem' }}>{t(`${s.difficulty}Info`)}</p>
+      </div>
+      <Choice label={t('matchLength')} value={s.target} options={o.target} onChange={(target) => s.set({ target })} />
+      <Choice label={t('aiSpeed')} value={s.pace} options={o.pace} onChange={(pace) => s.set({ pace })} />
+      {saved && <p className="note">{t('newGameReplaces')}</p>}
+    </Sheet>
+  );
+}
+
+type Kind = 'me' | 'friend' | 'ai';
+/** Small plan of the table. Teams differ by colour and by shape. */
+function SeatMap({ seats }: { seats: [Kind, Kind, Kind, Kind] }) {
+  return (
+    <span className="seatmap" aria-hidden>
+      {(['bottom', 'right', 'top', 'left'] as const).map((p, i) => (
+        <i key={p} className={`${p} t${i % 2} ${seats[i] === 'friend' ? 'open' : ''}`}>{seats[i] === 'ai' ? <Bot /> : seats[i] === 'me' ? <User /> : <UserPlus />}</i>
+      ))}
+    </span>
+  );
+}
+
+export function CreateRoom() {
+  const { t } = useT();
+  const o = useOptions();
+  const { theme, difficulty, target, set } = useSettings();
+  const [cfg, setCfg] = useState<RoomConfig>({ ...DEFAULT_CONFIG, theme, difficulty, target });
+  const [together, setTogether] = useState(true);
+  const [aiSeat, setAiSeat] = useState<Seat>(1);
+  const hosting = useGame((s) => s.hosting);
+  const error = useGame((s) => s.hostError);
+  const up = (p: Partial<RoomConfig>) => setCfg((c) => ({ ...c, ...p }));
+  const layout = (n: HumanCount): [Kind, Kind, Kind, Kind] =>
+    n === 4 ? ['me', 'friend', 'friend', 'friend'] : n === 3 ? ['me', aiSeat === 1 ? 'ai' : 'friend', aiSeat === 2 ? 'ai' : 'friend', aiSeat === 3 ? 'ai' : 'friend'] : together ? ['me', 'ai', 'friend', 'ai'] : ['me', 'friend', 'ai', 'ai'];
+  const busy = hosting === 'opening';
+
+  return (
+    <Sheet title={t('createTitle')} back onClose={busy ? leave : toMenu} foot={busy ? <span className="loading" role="status">{t('makingRoom')}</span> : <Btn kind="primary" onClick={() => void createRoom(cfg, { together, aiSeatFor3: aiSeat })}>{t('makeRoom')}</Btn>}>
+      {error && (
+        <div role="alert">
+          <p className="error">{t(`e_${error}` as Key)}</p>
+          <p className="note">{t(`e_${error}_d` as Key)}</p>
+        </div>
+      )}
+      <Choice label={t('howMany')} className="table-pick" value={cfg.humans} onChange={(humans) => up({ humans })}
+        options={([2, 3, 4] as const).map((n) => ({ value: n, label: <><SeatMap seats={layout(n)} />{t(`players${n}`)}</>, info: t(`players${n}Info`) }))} />
+      {cfg.humans === 2 && (
+        <Choice label={t('teams')} value={together ? 'a' : 'b'} onChange={(v) => setTogether(v === 'a')} options={[{ value: 'a', label: t('together') }, { value: 'b', label: t('against') }]} />
+      )}
+      {cfg.humans === 3 && (
+        <Choice label={t('whoGetsAi')} value={aiSeat === 2 ? 'me' : 'friend'} onChange={(v) => setAiSeat(v === 'me' ? 2 : 1)} options={[{ value: 'friend', label: t('aiWithFriend') }, { value: 'me', label: t('aiWithYou') }]} />
+      )}
+      {cfg.humans < 4 && <Choice label={t('difficulty')} value={cfg.difficulty} options={o.difficulty} onChange={(v) => up({ difficulty: v })} />}
+      <Choice label={t('matchLength')} value={cfg.target} options={o.target} onChange={(v) => up({ target: v })} />
+      <Choice label={t('turnTimer')} value={cfg.turnSeconds} options={o.timer} onChange={(turnSeconds) => up({ turnSeconds })} />
+      <Choice label={t('aiSpeed')} value={cfg.pace} options={o.pace.slice(0, 3)} onChange={(pace) => up({ pace })} />
+      <ThemePicker value={cfg.theme} onChange={(v) => { up({ theme: v }); set({ theme: v }); }} />
+      <Toggle label={t('allowReactions')} value={cfg.reactions} onChange={(reactions) => up({ reactions })} />
+      <p className="note">{t('hostNote')}</p>
+    </Sheet>
+  );
+}
+
+export function JoinRoom() {
+  const { t } = useT();
+  const code = useUi((s) => s.code);
+  const net = useGame((s) => s.net);
+  const [text, setText] = useState(code);
+  const [bad, setBad] = useState(false);
+  const { name, avatar, set } = useProfile();
+  const [needName, setNeedName] = useState(false);
+  const [sitting, setSitting] = useState(false);
+  const online = useUi((s) => s.online);
+
+  // An invitation link goes straight to the room, no code to type.
+  useEffect(() => {
+    if (code && isRoomCode(code) && !useGame.getState().net) openRoom(code);
+  }, [code]);
+
+  const connect = () => {
+    const c = codeFromText(text);
+    if (!isRoomCode(c)) return setBad(true);
+    useUi.getState().set({ code: c });
+    openRoom(c);
+  };
+  const retry = () => {
+    setSitting(false);
+    openRoom(useUi.getState().code);
+  };
+  const sit = () => {
+    if (!name.trim()) return setNeedName(true);
+    set({ seated: true });
+    setSitting(true);
+    sitDown();
+  };
+
+  if (net?.step === 'failed') {
+    return (
+      <Sheet title={t(`e_${net.reason}` as Key)} size="narrow" back onClose={leave}
+        foot={<><Btn onClick={leave}>{t('returnHome')}</Btn>{net.reason !== 'removed' && net.reason !== 'hostLeft' && <Btn kind="primary" onClick={retry}>{t('tryAgain')}</Btn>}</>}>
+        <p role="alert">{t(`e_${net.reason}_d` as Key)}</p>
+        {!online && <p className="note">{t('offlineSolo')}</p>}
+      </Sheet>
+    );
+  }
+  if (net?.step === 'greeting') {
+    const i = net.info;
+    return (
+      <Sheet title={t('joinTitle')} size="narrow" back onClose={leave} foot={<Btn kind="primary" onClick={sit} disabled={sitting}>{t('sitDown')}</Btn>}>
+        <div className="invited">
+          <Avatar id={i.hostAvatar} size={60} />
+          <div>
+            <b>{t('invitedBy', { name: i.hostName })}</b>
+            <span className="note">{t('roomLine', { n: i.connected, max: i.humans, target: i.target })}</span>
+          </div>
+        </div>
+        <NameField error={needName} />
+        <AvatarPicker value={avatar} onChange={(a) => set({ avatar: a })} />
+      </Sheet>
+    );
+  }
+  if (net) {
+    return (
+      <Sheet title={t('joinTitle')} size="narrow" back onClose={leave}>
+        <p className="loading" role="status">{t('connecting')}</p>
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title={t('joinTitle')} size="narrow" back onClose={toMenu} foot={<Btn kind="primary" onClick={connect}>{t('join')}</Btn>}>
+      <label className="field">
+        <span className="label">{t('roomCode')}</span>
+        <input className="text code-input" value={text} autoFocus autoCapitalize="characters" autoComplete="off" autoCorrect="off" spellCheck={false} inputMode="text" aria-invalid={bad}
+          onChange={(e) => { setBad(false); setText(codeFromText(e.target.value).slice(0, CODE_LENGTH)); }} onKeyDown={(e) => e.key === 'Enter' && connect()} />
+      </label>
+      {bad ? <p className="error" role="alert">{t('badCode')}</p> : <p className="note">{t('codeHint')}</p>}
+      {!online && <p className="note">{t('offlineSolo')}</p>}
+    </Sheet>
+  );
+}
+
+export function NameField({ error = false, onDone }: { error?: boolean; onDone?: () => void }) {
+  const { t } = useT();
+  const { name, set } = useProfile();
+  return (
+    <label className="field">
+      <span className="label">{t('nickname')}</span>
+      <input className="text" value={name} dir="auto" maxLength={16} placeholder={t('nicknamePlaceholder')} aria-invalid={error} autoComplete="nickname" onChange={(e) => set({ name: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && onDone?.()} />
+      {error && !name.trim() && <span className="error" role="alert">{t('nameNeeded')}</span>}
+    </label>
+  );
+}
