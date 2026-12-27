@@ -1,0 +1,211 @@
+import type { AvatarId } from '@/session/players';
+import {
+  PROTOCOL_VERSION, isHostMessage, randomId, type CloseReason, type GuestAction, type HostMessage, type RefuseReason, type RoomInfo,
+} from './protocol';
+import { NetError, type Link, type NetErrorKind, type Network } from './transport';
+
+export type GuestStatus =
+  | { step: 'connecting' }
+  | { step: 'greeting'; info: RoomInfo }
+  | { step: 'joined' }
+  | { step: 'reconnecting'; until: number }
+  | { step: 'failed'; reason: NetErrorKind | RefuseReason | CloseReason | 'hostLost' };
+
+export interface TokenStore {
+  get(code: string): string | null;
+  set(code: string, token: string): void;
+  clear(code: string): void;
+}
+
+/** SessionStorage survives a refresh but is private to this tab. */
+export const sessionTokens: TokenStore = {
+  get: (c) => {
+    try {
+      return sessionStorage.getItem(`hokm:token:${c}`);
+    } catch {
+      return null;
+    }
+  },
+  set: (c, t) => {
+    try {
+      sessionStorage.setItem(`hokm:token:${c}`, t);
+    } catch {
+      /* private mode: reconnecting after a refresh is unavailable */
+    }
+  },
+  clear: (c) => {
+    try {
+      sessionStorage.removeItem(`hokm:token:${c}`);
+    } catch {
+      /* nothing stored */
+    }
+  },
+};
+
+export interface GuestOptions {
+  network: Network;
+  code: string;
+  tokens: TokenStore;
+  onStatus: (s: GuestStatus) => void;
+  onMessage: (m: HostMessage) => void;
+  retryFor?: number;
+}
+
+const PING_EVERY = 4000;
+const SILENCE_LIMIT = 14_000;
+
+/** A friend's side of the room: sends intentions, shows what the host confirms. */
+export class RoomGuest {
+  private link: Link | null = null;
+  private sid = '';
+  private token: string | null;
+  private heard = 0;
+  private beat: ReturnType<typeof setInterval> | null = null;
+  private retry: ReturnType<typeof setTimeout> | null = null;
+  private dialing = false;
+  private done = false;
+  private until = 0;
+  rev = 0;
+
+  constructor(private opts: GuestOptions) {
+    this.token = opts.tokens.get(opts.code);
+  }
+
+  async connect(): Promise<void> {
+    this.opts.onStatus({ step: 'connecting' });
+    try {
+      await this.dial();
+    } catch (e) {
+      this.fail(e instanceof NetError ? e.kind : 'network');
+    }
+  }
+
+  private async dial(): Promise<void> {
+    if (this.dialing || this.done) return;
+    this.dialing = true;
+    try {
+      const link = await this.opts.network.join(this.opts.code);
+      if (this.done) return link.close();
+      this.link = link;
+      this.heard = Date.now();
+      link.onMessage = (m) => this.receive(m);
+      link.onClose = () => this.lost();
+      this.beat ??= setInterval(() => this.heartbeat(), PING_EVERY);
+      this.send(this.token ? { type: 'RECONNECT', token: this.token } : { type: 'HELLO' });
+    } finally {
+      this.dialing = false;
+    }
+  }
+
+  private receive(raw: unknown): void {
+    this.heard = Date.now();
+    if (this.done || !isHostMessage(raw)) return;
+    switch (raw.type) {
+      case 'PONG':
+        return;
+      case 'ROOM_INFO':
+        // Say so before asking for a name and avatar that could not be used.
+        if (raw.info.status !== 'lobby') return this.fail('started');
+        if (raw.info.connected >= raw.info.humans) return this.fail('full');
+        return this.opts.onStatus({ step: 'greeting', info: raw.info });
+      case 'WELCOME':
+        this.sid = raw.sid;
+        this.token = raw.token;
+        this.until = 0;
+        this.opts.tokens.set(this.opts.code, raw.token);
+        this.opts.onMessage(raw);
+        return this.opts.onStatus({ step: 'joined' });
+      case 'JOIN_REFUSED':
+        if (raw.reason === 'badToken') {
+          // The room moved on (or is a new one): start over as a newcomer.
+          this.token = null;
+          this.opts.tokens.clear(this.opts.code);
+          this.send({ type: 'HELLO' });
+          return;
+        }
+        return this.fail(raw.reason);
+      case 'ROOM_CLOSED':
+        this.opts.tokens.clear(this.opts.code);
+        return this.fail(raw.reason);
+      case 'STATE_SNAPSHOT':
+        this.rev = raw.view?.rev ?? 0;
+        break;
+    }
+    this.opts.onMessage(raw);
+  }
+
+  join(name: string, avatar: AvatarId): void {
+    this.send({ type: 'JOIN_ROOM', name, avatar });
+  }
+
+  send(action: GuestAction): string {
+    const id = randomId(8);
+    this.link?.send({ v: PROTOCOL_VERSION, id, sid: this.sid, rev: this.rev, action });
+    return id;
+  }
+
+  /** Call when the tab becomes visible or the network returns. */
+  wake(): void {
+    if (this.done || !this.sid) return;
+    if (this.link) this.send({ type: 'REQUEST_RESYNC' });
+    else this.tryAgain(0);
+  }
+
+  private heartbeat(): void {
+    if (!this.link) return;
+    if (Date.now() - this.heard > SILENCE_LIMIT) {
+      const l = this.link;
+      l.onClose = null;
+      l.close();
+      return this.lost();
+    }
+    this.send({ type: 'PING' });
+  }
+
+  private lost(): void {
+    this.link = null;
+    if (this.done) return;
+    // Lost before sitting down: nothing to restore.
+    if (!this.sid) return this.fail('network');
+    if (!this.until) this.until = Date.now() + (this.opts.retryFor ?? 60_000);
+    this.opts.onStatus({ step: 'reconnecting', until: this.until });
+    this.tryAgain(300);
+  }
+
+  private tryAgain(ms: number): void {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = setTimeout(async () => {
+      if (this.done || this.link || this.dialing) return;
+      try {
+        await this.dial();
+      } catch {
+        if (Date.now() > this.until) this.fail('hostLost');
+        else this.tryAgain(2500);
+      }
+    }, ms);
+  }
+
+  private fail(reason: Extract<GuestStatus, { step: 'failed' }>['reason']): void {
+    if (this.done) return;
+    this.dispose();
+    this.opts.onStatus({ step: 'failed', reason });
+  }
+
+  leave(): void {
+    if (this.sid) this.send({ type: 'LEAVE_ROOM' });
+    this.opts.tokens.clear(this.opts.code);
+    this.dispose();
+  }
+
+  /** Drops the connection but keeps the token, so a refreshed tab can return. */
+  dispose(): void {
+    this.done = true;
+    if (this.beat) clearInterval(this.beat);
+    if (this.retry) clearTimeout(this.retry);
+    if (this.link) {
+      this.link.onClose = null;
+      this.link.close();
+    }
+    this.link = null;
+  }
+}
