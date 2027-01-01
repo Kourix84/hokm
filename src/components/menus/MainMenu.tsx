@@ -1,9 +1,10 @@
 import { motion } from 'motion/react';
-import { BarChart3, BookOpen, DoorOpen, Download, Maximize, Music, Palette, Play, Settings as Cog, Users, Volume2, VolumeX } from 'lucide-react';
+import { BarChart3, BookOpen, CalendarDays, DoorOpen, Download, Maximize, Music, Palette, Play, RotateCcw, Settings as Cog, Users, Volume2, VolumeX } from 'lucide-react';
 import { useMemo } from 'react';
 import { sound } from '@/audio/engine';
 import { useT } from '@/i18n';
-import { loadSolo, resumeSolo } from '@/session/controller';
+import { loadRoom, loadSolo, reopenRoom, resumeSolo } from '@/session/controller';
+import { loadDaily } from '@/session/daily';
 import { useProfile } from '@/stores/profileStore';
 import { useSettings } from '@/stores/settingsStore';
 import { titleOf, useStats } from '@/stores/statisticsStore';
@@ -19,12 +20,14 @@ const LINKS = [
 ] as const;
 
 export function MainMenu() {
-  const { t } = useT();
+  const { t, n, lang } = useT();
   const go = useUi((s) => s.go);
   const introDone = useUi((s) => s.introDone);
   const loaded = useUi((s) => s.loaded);
   const update = usePwa((s) => s.update);
   const saved = useMemo(loadSolo, []);
+  const ours = useMemo(loadRoom, []);
+  const today = useMemo(() => loadDaily(), []);
   const open = (s: Screen) => {
     sound('navigate');
     go(s);
@@ -39,15 +42,27 @@ export function MainMenu() {
           <span className="latin" lang="en">Hokm Dorehami</span>
         </motion.h1>
         <motion.div className="menu-play" {...item(1)}>
+          {ours && (
+            <Btn className="resume" onClick={reopenRoom}>
+              <span><RotateCcw />{t('backToRoom')}</span>
+              <small className="num">{ours.code}</small>
+            </Btn>
+          )}
           {saved && (
             <Btn className="resume" onClick={() => resumeSolo()}>
               <span>{t('resumeGame')}</span>
-              <small>{t('resumeDetail', { hand: Math.max(1, saved.state.handNo), us: saved.state.score[0], them: saved.state.score[1] })}</small>
+              <small>{saved.state.players === 3
+                ? `${t('hand', { n: Math.max(1, saved.state.handNo) })}${lang === 'fa' ? '،' : ','} ${saved.state.score.map((x) => n(x)).join(lang === 'fa' ? '، ' : ', ')}`
+                : t('resumeDetail', { hand: Math.max(1, saved.state.handNo), us: saved.state.score[0], them: saved.state.score[1] })}</small>
             </Btn>
           )}
           <Btn kind="primary" onClick={() => open('solo')}><Play />{t('playSolo')}</Btn>
           <Btn onClick={() => open('create')}><Users />{t('createRoom')}</Btn>
           <Btn onClick={() => open('join')}><DoorOpen className="flip" />{t('joinRoom')}</Btn>
+          <Btn className="today" onClick={() => open('daily')}>
+            <span><CalendarDays />{t('dailyHand')}</span>
+            <small>{today.result ? t('dailyDone', { n: today.no, x: today.result.ours, y: today.result.theirs }) : t(today.run ? 'dailyGoOn' : 'dailyNew', { n: today.no })}</small>
+          </Btn>
         </motion.div>
         <motion.ul className="menu-list" {...item(2)}>
           {LINKS.map(([screen, key, Icon]) => (

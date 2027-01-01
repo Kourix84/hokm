@@ -1,7 +1,7 @@
-import { Bot, Copy, Crown, WifiOff } from 'lucide-react';
+import { Bot, Copy, Crown, Volume2, WifiOff } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
-import { relativeSeat, teamOf } from '@/game';
+import { sideOf, spotOf, type Players } from '@/game';
 import { sound } from '@/audio/engine';
 import { useT, type Key } from '@/i18n';
 import { EMOJI, type SeatInfo } from '@/session/players';
@@ -64,11 +64,13 @@ export function Seats({ l }: { l: Layout }) {
   const online = useGame((s) => s.mode !== 'solo');
   if (!view) return null;
   const mine = medalAt(l, 0);
-  const acting = view.phase === 'playing' || view.phase === 'chooseTrump';
+  const players = view.players;
+  const acting = ['playing', 'chooseTrump', 'discard', 'draft'].includes(view.phase);
   return (
     <>
       {seats.map((s) => {
-        const rel = relativeSeat(s.seat, you);
+        const rel = spotOf(s.seat, you, players);
+        const mate = sideOf(s.seat, you, players);
         const m = medalAt(l, rel);
         const turn = acting && view.turn === s.seat;
         const known = view.phase !== 'hakemDraw';
@@ -98,9 +100,9 @@ export function Seats({ l }: { l: Layout }) {
         // Upright, the four suits need the space next to the side players while you choose trump.
         const aside = rel % 2 === 1 && l.portrait && view.phase === 'chooseTrump' && view.hakem === you;
         return (
-          <div key={s.seat} data-seat={rel} className={`plate ${aside ? 'aside' : ''} ${s.seat % 2 === you % 2 ? 'us' : 'them'} ${side ? 'side' : ''} ${turn ? 'turn' : ''}`} style={style}>
+          <div key={s.seat} data-seat={rel} className={`plate ${aside ? 'aside' : ''} ${['us', 'them', 'third'][mate]} ${side ? 'side' : ''} ${turn ? 'turn' : ''}`} style={style}>
             <div className="name">
-              <i className={`team t${s.seat % 2 === you % 2 ? 0 : 1}`} aria-hidden />
+              <i className={`team t${mate}`} aria-hidden />
               <bdi>{nameOf(s)}</bdi>
               {known && view.hakem === s.seat && <Crown className="crown" aria-label={t('hakem')} />}
               {s.kind === 'ai' && <Bot className="bot" aria-label={t('ai')} />}
@@ -137,18 +139,20 @@ export function Bubbles({ l, flat, shift = 0 }: { l: Layout; flat: boolean; shif
   const { t } = useT();
   const list = useGame((s) => s.reactions);
   const you = useGame(mySeat);
+  const n = useGame((s) => s.seats.length) as Players;
   return (
     <>
       {list
-        .filter((r) => r.id[0] === 'm' || flat)
+        .filter((r) => r.seat < n && (r.id[0] !== 'e' || flat))
         .map((r) => {
-          const rel = relativeSeat(r.seat, you);
+          const rel = spotOf(r.seat, you, n);
           const m = medalAt(l, rel, shift);
           const emoji = r.id[0] === 'e';
           const y = rel === 2 ? m.y + m.r + 10 : m.y - m.r - 44;
           const at = rel === 1 ? { right: Math.max(6, l.w - m.x - m.r) } : rel === 3 ? { left: Math.max(6, m.x - m.r) } : { left: m.x, x: '-50%' };
           return (
-            <motion.div key={r.key} className={`bubble ${emoji ? 'big' : ''}`} style={{ ...at, top: y }} dir="auto" initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 520, damping: 16 }}>
+            <motion.div key={r.key} className={`bubble ${emoji ? 'big' : r.id[0] === 'v' ? 'loud' : ''}`} style={{ ...at, top: y }} dir="auto" initial={{ scale: 0.3, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 520, damping: 16 }}>
+              {r.id[0] === 'v' && <Volume2 aria-hidden />}
               {emoji ? EMOJI[Number(r.id.slice(1))] : t(r.id as Key)}
             </motion.div>
           );
@@ -156,5 +160,3 @@ export function Bubbles({ l, flat, shift = 0 }: { l: Layout; flat: boolean; shif
     </>
   );
 }
-
-export const teamClass = (seat: number, you: number) => `t${teamOf(seat as 0) === teamOf(you as 0) ? 0 : 1}`;

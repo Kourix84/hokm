@@ -1,12 +1,12 @@
 import type { Thinker } from '@/ai/client';
 import {
-  SEATS, cryptoRng, shuffle, teamOf, viewFor, type GameEvent, type Rng, type RuleError, type Seat,
+  SEATS, cryptoRng, isRules, rebuildMatch, reviveState, shuffle, teamOf, viewFor, type GameEvent, type GameState, type PerTeam, type PlayerView, type Players, type Rng, type RuleError, type Seat,
 } from '@/game';
 import { MatchDriver } from '@/session/driver';
-import { AI_PLAYERS, aiBanter, aiSeat, type AvatarId, type ReactionId, type SeatInfo } from '@/session/players';
+import { AI_PLAYERS, aiBanter, aiSeat, aiThrowBack, isAvatar, type AvatarId, type ReactionId, type SeatInfo, type ThrowId } from '@/session/players';
 import {
-  PROTOCOL_VERSION, makeRoomCode, parseEnvelope, randomId,
-  type ActionError, type Envelope, type GuestAction, type HostMessage, type HumanCount, type Notice, type RoomConfig, type RoomSnapshot,
+  PROTOCOL_VERSION, cleanName, isRoomCode, makeRoomCode, parseEnvelope, proofOf, randomId,
+  type ActionError, type Envelope, type GuestAction, type HostMessage, type HumanCount, type Notice, type RoomConfig, type RoomSnapshot, type Slot, type Succession,
 } from './protocol';
 import { NetError, type HostTransport, type Link, type Network } from './transport';
 
@@ -21,8 +21,10 @@ const MAX_LINKS = 12;
 
 interface Player {
   id: string;
-  /** Secret that proves ownership of this seat after a dropped connection. */
-  token: string;
+  /** Secret that proves ownership of this seat after a dropped connection. Unknown in a room we took over, until they return. */
+  token: string | null;
+  /** Hash of that secret, shared with the table so the next host can check it. */
+  proof: string;
   name: string;
   avatar: AvatarId;
   ready: boolean;
@@ -37,8 +39,6 @@ interface Player {
   recentActions: string[];
 }
 
-type Slot = { kind: 'ai'; persona: number } | { kind: 'human'; player: string | null };
-
 interface Conn {
   link: Link;
   playerId: string | null;
@@ -47,9 +47,69 @@ interface Conn {
   count: number;
 }
 
-export interface HostOptions {
+/** A whole room on paper: kept in the host's browser, and handed to the next host. */
+export interface HostSave {
+  v: 1;
+  code: string;
+  /** When the room was last known to be running here. */
+  at: number;
+  epoch: number;
+  me: string;
+  status: RoomSnapshot['status'];
+  config: RoomConfig;
+  players: { id: string; token: string | null; proof: string; name: string; avatar: AvatarId; away: boolean }[];
+  slots: Slot[];
+  teamWins: PerTeam;
+  wins: Succession['wins'];
+  state: GameState | null;
+  elapsedMs: number;
+}
+
+/** Checks a saved or received room. Returns null unless everything in it fits together. */
+export function reviveSave(x: unknown): HostSave | null {
+  try {
+    const s = x as HostSave;
+    if (s.v !== 1 || !isRoomCode(s.code) || !Number.isFinite(s.at) || !Number.isFinite(s.epoch) || !['lobby', 'match', 'results'].includes(s.status)) return null;
+    const { players } = s.config;
+    if (!isRules(s.config.rules) || ![2, 3, 4].includes(players) || s.slots.length !== players) return null;
+    if (!s.players.every((p) => typeof p.id === 'string' && typeof p.proof === 'string' && cleanName(p.name) === p.name && isAvatar(p.avatar))) return null;
+    const ids = s.players.map((p) => p.id);
+    if (!ids.includes(s.me) || !s.slots.every((t) => (t.kind === 'ai' ? t.persona in AI_PLAYERS : t.player === null || ids.includes(t.player)))) return null;
+    if (!s.slots.some((t) => t.kind === 'human' && t.player === s.me)) return null;
+    const state = s.state && reviveState(s.state);
+    if (s.status !== 'lobby' && (!state || state.players !== players)) return null;
+    return { ...s, state };
+  } catch {
+    return null;
+  }
+}
+
+/** Puts a room back together from what one guest has seen of it. */
+export function inherit(plan: Succession, room: RoomSnapshot, view: PlayerView | null, elapsedMs: number, me: string, token: string | null): HostSave {
+  const online = new Set(plan.order);
+  return {
+    v: 1, code: room.code, at: Date.now(), epoch: plan.epoch + 1, me, status: room.status, config: room.config, slots: plan.slots, teamWins: room.session.teamWins, wins: plan.wins, elapsedMs,
+    players: plan.players.map((p) => ({ ...p, token: p.id === me ? token : null, away: !online.has(p.id) })),
+    state: view && room.status !== 'lobby' ? rebuildMatch(view) : null,
+  };
+}
+
+export interface RunOptions {
   network: Network;
   think: Thinker;
+  rng?: Rng;
+  /** Receives exactly what a guest would receive for the host's own seat. */
+  onMessage: (m: HostMessage) => void;
+  onSignal?: (online: boolean) => void;
+  /** Called after every change with everything needed to reopen the room. */
+  onSave?: (s: HostSave) => void;
+  /** Regular sign of life between changes. */
+  onBeat?: () => void;
+  /** Our own page stood still for this long and is running again. */
+  onNap?: (ms: number) => void;
+}
+
+export interface HostOptions extends RunOptions {
   config: RoomConfig;
   /** Seat order for the first layout, chosen on the create screen. */
   together: boolean;
@@ -57,10 +117,6 @@ export interface HostOptions {
   aiSeatFor3?: Seat;
   name: string;
   avatar: AvatarId;
-  rng?: Rng;
-  /** Receives exactly what a guest would receive for the host's own seat. */
-  onMessage: (m: HostMessage) => void;
-  onSignal?: (online: boolean) => void;
 }
 
 /** The room creator's browser: referee, dealer and message hub for one private room. */
@@ -68,13 +124,14 @@ export class RoomHost {
   readonly sid = randomId(8);
   readonly me: string;
   code = '';
+  epoch = 1;
   private players = new Map<string, Player>();
   private conns = new Map<Link, Conn>();
   private slots: Slot[];
   private config: RoomConfig;
   private status: RoomSnapshot['status'] = 'lobby';
   private swapReq: RoomSnapshot['swap'] = null;
-  private teamWins: [number, number] = [0, 0];
+  private teamWins: PerTeam = [0, 0, 0];
   private history = new Map<string, { name: string; wins: number; matches: number }>();
   private transport: HostTransport | null = null;
   private driver: MatchDriver | null = null;
@@ -84,25 +141,45 @@ export class RoomHost {
   private closed = false;
   private rng: Rng;
 
-  private constructor(private opts: HostOptions) {
+  private constructor(private opts: RunOptions, from: HostOptions | HostSave) {
     this.rng = opts.rng ?? cryptoRng;
-    this.config = { ...opts.config };
+    this.config = { ...from.config };
+    if ('slots' in from) {
+      this.me = from.me;
+      this.code = from.code;
+      this.epoch = from.epoch;
+      this.status = from.status;
+      this.slots = from.slots.map((s) => ({ ...s }));
+      this.teamWins = from.teamWins;
+      this.elapsed = from.elapsedMs;
+      for (const w of from.wins) this.history.set(w.key, { name: w.name, wins: w.wins, matches: w.matches });
+      for (const p of from.players) {
+        const mine = p.id === from.me;
+        const back = this.newPlayer(p.id, p.name, p.avatar, mine, p.token, p.proof);
+        if (!mine) back.lostAt = Date.now();
+        // Whoever was gone before stays with the computer, so the game does not wait for them again.
+        back.takenOver = !mine && p.away && from.status === 'match';
+        this.players.set(p.id, back);
+      }
+      return;
+    }
     this.me = randomId(6);
-    this.players.set(this.me, this.newPlayer(this.me, opts.name, opts.avatar, true));
+    this.players.set(this.me, this.newPlayer(this.me, from.name, from.avatar, true));
     const order = shuffle(AI_PLAYERS.map((_, i) => i), this.rng);
     const ai = (): Slot => ({ kind: 'ai', persona: order.pop()! });
     const open = (): Slot => ({ kind: 'human', player: null });
     const mine: Slot = { kind: 'human', player: this.me };
-    if (this.config.humans === 4) this.slots = [mine, open(), open(), open()];
+    if (this.config.players !== 4) this.slots = [mine, ...Array.from({ length: this.config.players - 1 }, (_, i) => (i + 1 < this.config.humans ? open() : ai()))];
+    else if (this.config.humans === 4) this.slots = [mine, open(), open(), open()];
     else if (this.config.humans === 3) {
-      const a = opts.aiSeatFor3 || 2;
+      const a = from.aiSeatFor3 || 2;
       this.slots = [mine, ...([1, 2, 3] as const).map((s) => (s === a ? ai() : open()))];
-    } else this.slots = opts.together ? [mine, ai(), open(), ai()] : [mine, open(), ai(), ai()];
+    } else this.slots = from.together ? [mine, ai(), open(), ai()] : [mine, open(), ai(), ai()];
   }
 
   /** Registers a room, trying new codes until one is free. */
   static async create(opts: HostOptions): Promise<RoomHost> {
-    const room = new RoomHost(opts);
+    const room = new RoomHost(opts, opts);
     for (let attempt = 0; ; attempt++) {
       const code = makeRoomCode();
       try {
@@ -113,20 +190,50 @@ export class RoomHost {
         if (!(e instanceof NetError) || e.kind !== 'codeTaken' || attempt >= 5) throw e;
       }
     }
-    room.transport.onLink = (l) => room.accept(l);
-    room.transport.onSignal = (on) => opts.onSignal?.(on);
-    room.beat = setInterval(() => room.heartbeat(), 2000);
-    room.broadcast();
+    room.open();
     return room;
+  }
+
+  /** Opens a known room again under its old code. Fails with 'codeTaken' while somebody else runs it. */
+  static async restore(opts: RunOptions, save: HostSave): Promise<RoomHost> {
+    const transport = await opts.network.host(save.code);
+    const room = new RoomHost(opts, save);
+    room.transport = transport;
+    if (save.state) room.drive(save.state);
+    room.startedAt = Date.now() - save.elapsedMs;
+    room.open();
+    return room;
+  }
+
+  private open(): void {
+    const t = this.transport!;
+    t.onLink = (l) => this.accept(l);
+    t.onSignal = (on) => this.opts.onSignal?.(on);
+    this.beatAt = Date.now();
+    this.beat = setInterval(() => this.heartbeat(), 2000);
+    this.broadcast();
   }
 
   // ---- connections -------------------------------------------------------
 
-  private newPlayer(id: string, name: string, avatar: AvatarId, isHost: boolean): Player {
-    return {
-      id, name, avatar, isHost, token: randomId(24), ready: isHost, link: null, lostAt: 0,
+  private newPlayer(id: string, name: string, avatar: AvatarId, isHost: boolean, token: string | null = randomId(24), proof = ''): Player {
+    const p: Player = {
+      id, name, avatar, isHost, token, proof, ready: isHost, link: null, lostAt: 0,
       takenOver: false, left: false, wantsRematch: false, lastReaction: 0, recentActions: [],
     };
+    this.prove(p);
+    return p;
+  }
+
+  private prove(p: Player): void {
+    if (p.proof || !p.token) return;
+    void proofOf(p.token).then((h) => {
+      p.proof = h;
+      if (!this.closed && this.transport) {
+        this.tellSuccession();
+        this.opts.onSave?.(this.save());
+      }
+    });
   }
 
   private accept(link: Link): void {
@@ -176,30 +283,26 @@ export class RoomHost {
       return say({
         type: 'ROOM_INFO',
         info: {
-          code: this.code, hostName: host.name, hostAvatar: host.avatar, humans: this.config.humans,
+          code: this.code, hostName: host.name, hostAvatar: host.avatar, players: this.config.players, humans: this.config.humans,
           connected: this.seated().length, target: this.config.target, status: this.status,
         },
       });
     }
     if (a.type === 'RECONNECT') {
-      const p = [...this.players.values()].find((x) => !x.isHost && x.token === a.token);
-      if (!p) return say({ type: 'JOIN_REFUSED', reason: 'badToken' });
-      const old = p.link;
-      p.link = conn.link;
-      conn.playerId = p.id;
-      if (old && old !== conn.link) {
-        this.conns.delete(old);
-        old.onClose = null;
-        old.close();
-      }
-      p.lostAt = 0;
-      p.takenOver = false;
-      p.left = false;
-      say({ type: 'WELCOME', playerId: p.id, token: p.token, sid: this.sid });
-      // Cancels any pending computer move for this seat.
-      this.driver?.refresh();
-      this.notice('PLAYER_RECONNECTED', p.name, p.id);
-      return this.broadcast();
+      const guests = () => [...this.players.values()].filter((x) => !x.isHost);
+      const known = guests().find((x) => x.token === a.token);
+      if (known) return this.seatAgain(conn, known);
+      const no = () => say({ type: 'JOIN_REFUSED', reason: 'badToken' });
+      // In a room we took over, a token is checked against the proof its owner left with the table.
+      if (!guests().some((x) => x.token === null && x.proof)) return no();
+      void proofOf(a.token).then((h) => {
+        if (this.closed || !this.conns.has(conn.link) || conn.playerId) return;
+        const p = h && guests().find((x) => x.token === null && x.proof === h);
+        if (!p) return no();
+        p.token = a.token;
+        this.seatAgain(conn, p);
+      });
+      return;
     }
     if (a.type !== 'JOIN_ROOM') return;
     if (this.status !== 'lobby') return say({ type: 'JOIN_REFUSED', reason: 'started' });
@@ -210,9 +313,73 @@ export class RoomHost {
     conn.playerId = p.id;
     this.players.set(p.id, p);
     (this.slots[free] as { player: string | null }).player = p.id;
-    say({ type: 'WELCOME', playerId: p.id, token: p.token, sid: this.sid });
+    this.welcome(p);
     this.notice('PLAYER_JOINED', p.name, p.id);
     this.broadcast();
+  }
+
+  private welcome(p: Player): void {
+    this.deliver(p, { type: 'WELCOME', playerId: p.id, token: p.token!, sid: this.sid, epoch: this.epoch });
+    this.deliver(p, { type: 'SUCCESSION', plan: this.succession() });
+  }
+
+  private seatAgain(conn: Conn, p: Player): void {
+    const old = p.link;
+    p.link = conn.link;
+    conn.playerId = p.id;
+    if (old && old !== conn.link) {
+      this.conns.delete(old);
+      old.onClose = null;
+      old.close();
+    }
+    p.lostAt = 0;
+    p.takenOver = false;
+    p.left = false;
+    this.welcome(p);
+    // Cancels any pending computer move for this seat.
+    this.driver?.refresh();
+    this.notice('PLAYER_RECONNECTED', p.name, p.id);
+    this.broadcast();
+  }
+
+  /** What the table needs to go on without us. */
+  private succession(): Succession {
+    const all = [...this.players.values()];
+    return {
+      epoch: this.epoch,
+      order: all.filter((p) => !p.isHost && p.link && !p.left).map((p) => p.id),
+      players: all.map(({ id, name, avatar, proof }) => ({ id, name, avatar, proof })),
+      slots: this.slots,
+      wins: [...this.history].map(([key, h]) => ({ key, ...h })),
+    };
+  }
+  private told = '';
+  private tellSuccession(): void {
+    const plan = this.succession();
+    const text = JSON.stringify(plan);
+    if (text === this.told) return;
+    this.told = text;
+    for (const p of this.players.values()) if (!p.isHost) p.link?.send({ type: 'SUCCESSION', plan } satisfies HostMessage);
+  }
+
+  /** Everything needed to open this room again, here or in another browser. */
+  save(): HostSave {
+    return {
+      v: 1, code: this.code, at: Date.now(), epoch: this.epoch, me: this.me, status: this.status, config: this.config,
+      players: [...this.players.values()].map((p) => ({ id: p.id, token: p.token, proof: p.proof, name: p.name, avatar: p.avatar, away: p.takenOver || p.left })),
+      slots: this.slots, teamWins: this.teamWins, wins: this.succession().wins, state: this.driver?.state ?? null, elapsedMs: this.elapsedNow(),
+    };
+  }
+
+  /** Whether any friend is connected right now. */
+  linked(): boolean {
+    return [...this.players.values()].some((p) => !p.isHost && p.link);
+  }
+  hasGuests(): boolean {
+    return [...this.players.values()].some((p) => !p.isHost && !p.left);
+  }
+  private elapsedNow(): number {
+    return this.status === 'match' ? Date.now() - this.startedAt : this.elapsed;
   }
 
   private uniqueName(name: string, self?: string): string {
@@ -250,11 +417,14 @@ export class RoomHost {
     const now = Date.now();
     const slept = now - this.beatAt;
     this.beatAt = now;
+    this.opts.onBeat?.();
     if (slept > NAP) {
       // We were the ones who went quiet: nobody else may lose their seat for it.
       for (const c of this.conns.values()) c.heard = now;
       for (const p of this.players.values()) if (p.lostAt && !p.takenOver) p.lostAt = now;
       this.transport?.wake?.();
+      this.opts.onNap?.(slept);
+      if (this.closed) return;
     }
     for (const c of [...this.conns.values()]) {
       if (now - c.heard > SILENCE_LIMIT) {
@@ -303,10 +473,14 @@ export class RoomHost {
     const lobby = this.status === 'lobby';
     switch (a.type) {
       case 'PLAY_CARD':
+      case 'DISCARD':
+      case 'DRAFT':
       case 'SELECT_TRUMP': {
         if (!this.driver || this.status !== 'match') return 'wrongPhase';
         if (env.rev !== this.driver.state.rev) return 'stale';
-        const err: RuleError | null = a.type === 'PLAY_CARD' ? this.driver.play(seat as Seat, a.card) : this.driver.callTrump(seat as Seat, a.suit);
+        const d = this.driver;
+        const s = seat as Seat;
+        const err: RuleError | null = a.type === 'PLAY_CARD' ? d.play(s, a.card) : a.type === 'DISCARD' ? d.discard(s, a.cards) : a.type === 'DRAFT' ? d.draft(s, a.keep) : d.callTrump(s, a.suit);
         return err;
       }
       case 'PLAYER_READY':
@@ -316,14 +490,15 @@ export class RoomHost {
         break;
       case 'CHANGE_SEAT': {
         if (!lobby) return 'wrongPhase';
-        const s = this.slots[a.seat]!;
+        const s = this.slots[a.seat];
+        if (!s) return 'invalid';
         if (s.kind !== 'human' || s.player) return 'seatTaken';
         this.exchange(seat as Seat, a.seat);
         break;
       }
       case 'REQUEST_SWAP':
         if (!lobby) return 'wrongPhase';
-        if (a.seat === seat) return 'invalid';
+        if (a.seat === seat || !this.slots[a.seat]) return 'invalid';
         this.swapReq = { from: seat as Seat, to: a.seat };
         break;
       case 'ANSWER_SWAP': {
@@ -344,12 +519,15 @@ export class RoomHost {
         p.avatar = a.avatar;
         break;
       case 'SEND_REACTION': {
-        if (!this.config.reactions) return 'notAllowed';
-        const now = Date.now();
-        if (now - p.lastReaction < REACTION_COOLDOWN) return 'cooldown';
-        p.lastReaction = now;
-        this.reaction(seat as Seat, a.reaction);
-        return null;
+        const no = this.mayReact(p);
+        if (!no) this.reaction(seat as Seat, a.reaction);
+        return no;
+      }
+      case 'THROW': {
+        if (a.to === seat || !this.slots[a.to]) return 'invalid';
+        const no = this.mayReact(p);
+        if (!no) this.hurl(seat as Seat, a.to, a.item);
+        return no;
       }
       case 'REQUEST_REMATCH':
         if (this.status !== 'results') return 'wrongPhase';
@@ -370,6 +548,21 @@ export class RoomHost {
     }
     this.broadcast();
     return null;
+  }
+
+  private mayReact(p: Player): ActionError | null {
+    if (!this.config.reactions) return 'notAllowed';
+    const now = Date.now();
+    if (now - p.lastReaction < REACTION_COOLDOWN) return 'cooldown';
+    p.lastReaction = now;
+    return null;
+  }
+
+  private hurl(from: Seat, to: Seat, item: ThrowId): void {
+    this.toAll({ type: 'THROWN', from, to, item });
+    if (this.slots[to]!.kind !== 'ai') return;
+    const back = aiThrowBack(item, Math.random);
+    if (back) setTimeout(() => !this.closed && this.toAll({ type: 'THROWN', from: to, to: from, item: back }), 1900);
   }
 
   private leave(p: Player): void {
@@ -397,7 +590,7 @@ export class RoomHost {
   }
 
   private teamsChanged(): void {
-    this.teamWins = [0, 0];
+    this.teamWins = [0, 0, 0];
     this.unready();
   }
 
@@ -408,16 +601,30 @@ export class RoomHost {
 
   // ---- host controls -----------------------------------------------------
 
-  setConfig(patch: Partial<Omit<RoomConfig, 'humans'>>): void {
+  setConfig(patch: Partial<Omit<RoomConfig, 'humans' | 'players'>>): void {
     if (this.status !== 'lobby') return;
-    const important = (['difficulty', 'target', 'turnSeconds'] as const).some((k) => k in patch && patch[k] !== this.config[k]);
+    const important = (['difficulty', 'target', 'turnSeconds', 'rules'] as const).some((k) => k in patch && JSON.stringify(patch[k]) !== JSON.stringify(this.config[k]));
     this.config = { ...this.config, ...patch };
     if (important) this.unready();
     this.broadcast();
   }
 
+  /** Another table: how many sit there, and how many of them are people. Nobody loses a seat. */
+  setTable(players: Players, humans: HumanCount): boolean {
+    if (players === this.config.players) return this.setHumans(humans);
+    const here = this.slots.flatMap((s) => (s.kind === 'human' && s.player ? [s.player] : []));
+    if (this.status !== 'lobby' || humans > players || here.length > humans) return false;
+    const personas = shuffle(AI_PLAYERS.map((_, i) => i), this.rng);
+    this.slots = Array.from({ length: players }, (_, i): Slot => (i < humans ? { kind: 'human', player: here[i] ?? null } : { kind: 'ai', persona: personas[i]! }));
+    this.config = { ...this.config, players, humans };
+    this.swapReq = null;
+    this.teamsChanged();
+    this.broadcast();
+    return true;
+  }
+
   setHumans(n: HumanCount): boolean {
-    if (this.status !== 'lobby' || n < this.seated().length || n === this.config.humans) return false;
+    if (this.status !== 'lobby' || n < this.seated().length || n > this.config.players || n === this.config.humans) return false;
     const humans = () => this.slots.filter((s) => s.kind === 'human').length;
     const used = () => new Set(this.slots.flatMap((s) => (s.kind === 'ai' ? [s.persona] : [])));
     while (humans() < n) this.slots[this.slots.findIndex((s) => s.kind === 'ai')] = { kind: 'human', player: null };
@@ -434,7 +641,7 @@ export class RoomHost {
   }
 
   swapSeats(a: Seat, b: Seat): void {
-    if (this.status === 'match' || a === b) return;
+    if (this.status === 'match' || a === b || !this.slots[a] || !this.slots[b]) return;
     this.exchange(a, b);
     this.notice('TEAMS_CHANGED', '');
     this.broadcast();
@@ -444,8 +651,7 @@ export class RoomHost {
     if (this.status === 'match') return;
     const pairs = this.slots.slice();
     // One of three partners for the first seat, chosen evenly, then random sides.
-    const others = shuffle(pairs.slice(1), this.rng);
-    this.slots = [pairs[0]!, others[0]!, others[1]!, others[2]!];
+    this.slots = [pairs[0]!, ...shuffle(pairs.slice(1), this.rng)];
     this.swapReq = null;
     this.teamsChanged();
     this.notice('TEAMS_CHANGED', '');
@@ -456,7 +662,11 @@ export class RoomHost {
     const p = this.players.get(playerId);
     if (!p || p.isHost) return;
     p.link?.send({ type: 'ROOM_CLOSED', reason: 'removed' } satisfies HostMessage);
-    if (this.status === 'match') p.token = randomId(24);
+    if (this.status === 'match') {
+      p.token = randomId(24);
+      p.proof = '';
+      this.prove(p);
+    }
     this.leave(p);
     this.broadcast();
   }
@@ -494,6 +704,29 @@ export class RoomHost {
   close(): void {
     if (this.closed) return;
     this.toAll({ type: 'ROOM_CLOSED', reason: 'hostLeft' });
+    this.suspend();
+  }
+
+  /**
+   * Leaves the room to the friend who is first in line, with the game exactly as it stands.
+   * From here on they deal and referee, and the computer plays our cards.
+   */
+  handOver(): boolean {
+    const me = this.players.get(this.me)!;
+    const heir = this.succession().order.map((id) => this.players.get(id)!)[0];
+    if (this.closed || !heir) return false;
+    this.notice('PLAYER_LEFT', me.name, me.id);
+    const save = this.save();
+    const gone = this.status === 'match' ? save.players.map((p) => (p.id === me.id ? { ...p, away: true } : p)) : save.players.filter((p) => p.id !== me.id);
+    const slots = this.status === 'match' ? save.slots : save.slots.map((s) => (s.kind === 'human' && s.player === me.id ? { ...s, player: null } : s));
+    heir.link!.send({ type: 'HANDOVER', save: { ...save, me: heir.id, epoch: this.epoch + 1, slots, players: gone.map((p) => ({ ...p, token: null })) } satisfies HostSave } satisfies HostMessage);
+    this.suspend();
+    return true;
+  }
+
+  /** Stops without closing the room: friends wait, and somebody may open it again. */
+  suspend(): void {
+    if (this.closed) return;
     this.closed = true;
     this.driver?.stop();
     if (this.beat) clearInterval(this.beat);
@@ -512,7 +745,14 @@ export class RoomHost {
     this.swapReq = null;
     this.startedAt = Date.now();
     for (const p of this.players.values()) p.wantsRematch = false;
+    this.drive();
+  }
+
+  private drive(resume?: GameState): void {
     this.driver = new MatchDriver({
+      ...(resume ? { resume } : {}),
+      players: this.config.players,
+      rules: this.config.rules,
       target: this.config.target,
       difficulty: this.config.difficulty,
       pace: this.config.pace,
@@ -537,25 +777,28 @@ export class RoomHost {
       this.status = 'results';
       this.elapsed = Date.now() - this.startedAt;
       this.teamWins[end.winner]++;
-      for (const s of SEATS) {
+      for (const s of this.seatList()) {
         const info = this.seatInfo(s);
         const key = info.playerId ?? info.name;
         const h = this.history.get(key) ?? { name: info.name, wins: 0, matches: 0 };
         h.name = info.name;
         h.matches++;
-        if (teamOf(s) === end.winner) h.wins++;
+        if (teamOf(s, this.config.players) === end.winner) h.wins++;
         this.history.set(key, h);
       }
     }
     this.broadcast(events);
     if (this.config.reactions) {
-      const b = aiBanter(events, SEATS.map((s) => this.seatInfo(s)), Math.random);
+      const b = aiBanter(events, this.seatList().map((s) => this.seatInfo(s)), Math.random);
       if (b) setTimeout(() => !this.closed && this.reaction(b.seat, b.id), 700);
     }
   }
 
   // ---- outgoing ----------------------------------------------------------
 
+  private seatList(): readonly Seat[] {
+    return SEATS.slice(0, this.slots.length);
+  }
   private seated(): Player[] {
     return this.slots.flatMap((s) => (s.kind === 'human' && s.player ? [this.players.get(s.player)!] : []));
   }
@@ -585,7 +828,7 @@ export class RoomHost {
       code: this.code,
       status: this.status,
       config: this.config,
-      seats: SEATS.map((s) => this.seatInfo(s)) as RoomSnapshot['seats'],
+      seats: this.seatList().map((s) => this.seatInfo(s)),
       swap: this.swapReq,
       session: { teamWins: this.teamWins, players: [...this.history.values()].sort((a, b) => b.wins - a.wins) },
     };
@@ -606,13 +849,15 @@ export class RoomHost {
       view: this.driver ? viewFor(this.driver.state, seat as Seat) : null,
       events,
       timer: this.driver?.timer() ?? null,
-      elapsedMs: this.status === 'match' ? Date.now() - this.startedAt : this.elapsed,
+      elapsedMs: this.elapsedNow(),
     });
   }
 
   private broadcast(events: GameEvent[] = []): void {
     if (this.closed) return;
     for (const p of this.players.values()) this.sendState(p, events);
+    this.tellSuccession();
+    this.opts.onSave?.(this.save());
   }
 
   private toAll(m: HostMessage, except?: string): void {

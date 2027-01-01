@@ -5,7 +5,7 @@ import { cleanSettings } from '@/stores/settingsStore';
 import { EMPTY_STATS, recordHand, recordMatch, titleOf, type Stats } from '@/stores/statisticsStore';
 
 const hand = (p: Partial<HandResult>): HandResult => ({ winner: 0, kind: 'normal', points: 1, hakem: 0, trump: 'S', tricks: [7, 3], ...p }) as HandResult;
-const view = (p: Record<string, unknown> = {}): PlayerView => ({ you: 0, target: 7, winner: 0, tricksBySeat: [4, 2, 3, 1], tally: { scoreLog: [] }, ...p }) as unknown as PlayerView;
+const view = (p: Record<string, unknown> = {}): PlayerView => ({ you: 0, players: 4, target: 7, winner: 0, tricksBySeat: [4, 2, 3, 1], tally: { scoreLog: [] }, ...p }) as unknown as PlayerView;
 const seats = (mate = 'Mina', kind = 'human'): SeatInfo[] =>
   [0, 1, 2, 3].map((s) => ({ seat: s as Seat, kind: s === 0 ? 'human' : s === 2 ? kind : 'ai', name: s === 2 ? mate : `P${s}`, avatar: 'lion', playerId: s === 2 ? mate : null })) as unknown as SeatInfo[];
 const match = (s: Stats, v = view(), room = 'R', who = seats()) => recordMatch(s, v, who, { online: true, room, ms: 1000 });

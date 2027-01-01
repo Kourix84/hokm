@@ -41,7 +41,8 @@ export function TrumpSymbols({ l }: { l: Layout }) {
   }, [phase, mine, handKey]);
 
   useEffect(() => {
-    if (!trump || phase !== 'dealing') return;
+    // Two players throw cards away next instead of being dealt the rest.
+    if (!trump || (phase !== 'dealing' && phase !== 'discard')) return;
     pulse('ripple', '#28b8b1');
     setStage(effectiveAnim() !== 'full' || speed() < 0.2 ? null : 'stamp');
     return () => setStage(null);

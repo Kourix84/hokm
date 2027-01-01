@@ -2,11 +2,11 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { AdditiveBlending, SphereGeometry, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { relativeSeat, teamOf, type Seat } from '@/game';
+import { sideOf, spotOf, teamOf, type Players, type Seat, type Spot } from '@/game';
 import { mySeat, useGame } from '@/stores/gameStore';
 import { effectiveAnim } from '@/stores/settingsStore';
 import type { SeatInfo } from '@/session/players';
-import { medalSpot, type Layout } from '@/table/layout';
+import { medalSpot, pileSpot, type Layout } from '@/table/layout';
 import { pulse } from './fx';
 import { makeCrownGeometry, makeStarGeometry } from './geometry';
 import { timeline, wake } from './pump';
@@ -19,21 +19,22 @@ const SIZE = 0.5;
 export function Medallions({ l, theme }: { l: Layout; theme: TableTheme }) {
   const seats = useGame((s) => s.seats);
   const you = useGame(mySeat);
-  const turn = useGame((s) => (s.view && (s.view.phase === 'playing' || s.view.phase === 'chooseTrump') ? s.view.turn : -1));
+  const turn = useGame((s) => (s.view && ['playing', 'chooseTrump', 'discard', 'draft'].includes(s.view.phase) ? s.view.turn : -1));
   const winner = useGame((s) => (s.celebration?.kind === 'match' ? s.celebration.team : -1));
-  if (seats.length !== 4) return null;
+  const n = seats.length as Players;
+  if (n < 2) return null;
   return (
     <>
       {seats.map((s) => (
-        <Medal key={s.seat} l={l} theme={theme} rel={relativeSeat(s.seat, you)} info={s} lit={turn === s.seat || winner === teamOf(s.seat)} ready={s.ready && turn < 0} />
+        <Medal key={s.seat} l={l} theme={theme} rel={spotOf(s.seat, you, n)} info={s} lit={turn === s.seat || winner === teamOf(s.seat, n)} ready={s.ready && turn < 0} />
       ))}
-      <Crown l={l} theme={theme} you={you} />
-      <Reactions l={l} you={you} />
+      <Crown l={l} theme={theme} you={you} n={n} />
+      <Reactions l={l} you={you} n={n} />
     </>
   );
 }
 
-function Medal({ l, theme, rel, info, lit, ready }: { l: Layout; theme: TableTheme; rel: Seat; info: SeatInfo; lit: boolean; ready: boolean }) {
+function Medal({ l, theme, rel, info, lit, ready }: { l: Layout; theme: TableTheme; rel: Spot; info: SeatInfo; lit: boolean; ready: boolean }) {
   const spot = medalSpot(l, rel);
   const body = useRef<Group>(null);
   const glow = useRef<Mesh>(null);
@@ -115,7 +116,7 @@ const crownAt = (l: Layout, rel: number) => {
 const ring = (r: number, y: number, turn: number, size: number) =>
   mergeGeometries(Array.from({ length: 7 }, (_, i) => new SphereGeometry(size, 10, 8).translate(Math.cos((i / 7) * Math.PI * 2 + turn) * r, y, Math.sin((i / 7) * Math.PI * 2 + turn) * r)));
 
-function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
+function Crown({ l, theme, you, n }: { l: Layout; theme: TableTheme; you: Seat; n: Players }) {
   const hakem = useGame((s) => s.view?.hakem);
   const phase = useGame((s) => s.view?.phase);
   const draws = useGame((s) => s.view?.draw.length ?? 0);
@@ -127,7 +128,7 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
   const geo = useMemo(() => makeCrownGeometry(), []);
   const gems = useMemo(() => ({ top: ring(0.61, 0.78, 0, 0.058), base: ring(0.54, 0.16, 0.45, 0.048) }), []);
   const starGeo = useMemo(makeStarGeometry, []);
-  const rel = hakem === undefined ? 0 : relativeSeat(hakem, you);
+  const rel = hakem === undefined || hakem >= n ? 0 : spotOf(hakem, you, n);
 
   useEffect(() => {
     const c = g.current;
@@ -174,7 +175,7 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
     const st = stars.current;
     if (!fallen || !c || !st || effectiveAnim() === 'instant') return;
     const home = crownAt(l, rel);
-    const side = team === teamOf(you) ? 1 : -1;
+    const to = pileSpot(l, sideOf(team ?? 0, you, n), n);
     const tl = timeline()
       .to(c.position, { x: home.x * 0.45, y: 1.5, z: home.z * 0.45, duration: 0.3, ease: 'power1.out' })
       .to(c.rotation, { x: 5.4, z: 3.6, duration: 1, ease: 'power1.in' }, 0)
@@ -186,7 +187,7 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
       tl.fromTo(s.position, { x: 0, y: 0.4, z: 0 }, { x: (i - 1) * 1.05, y: 1.7, z: 0, duration: 0.4, ease: 'back.out(1.7)' }, 1.05 + i * 0.05)
         .fromTo(s.scale, { x: 0.05, y: 0.05, z: 0.05 }, { x: 0.34, y: 0.34, z: 0.34, duration: 0.4, ease: 'back.out(2)' }, 1.05 + i * 0.05)
         .fromTo(s.rotation, { y: -2 }, { y: 6, duration: 1.3, ease: 'power1.out' }, 1.05)
-        .to(s.position, { x: side * l.a * 0.8, y: 0.7, z: side * l.b * 0.75, duration: 0.5, ease: 'power2.in' }, 1.85 + i * 0.09)
+        .to(s.position, { x: to.x * 1.14, y: 0.7, z: to.z * 1.14, duration: 0.5, ease: 'power2.in' }, 1.85 + i * 0.09)
         .to(s.scale, { x: 0.02, y: 0.02, z: 0.02, duration: 0.18 }, 2.2 + i * 0.09);
     });
     return () => {
@@ -223,18 +224,18 @@ function Crown({ l, theme, you }: { l: Layout; theme: TableTheme; you: Seat }) {
 }
 
 /** Emoji pop above the sender's medallion, bounce once and fade. */
-function Reactions({ l, you }: { l: Layout; you: Seat }) {
+function Reactions({ l, you, n }: { l: Layout; you: Seat; n: Players }) {
   const list = useGame((s) => s.reactions);
   return (
     <>
       {list.filter((r) => r.id[0] === 'e').map((r) => (
-        <Pop key={r.key} l={l} rel={relativeSeat(r.seat, you)} id={r.id} />
+        <Pop key={r.key} l={l} rel={spotOf(r.seat, you, n)} id={r.id as `e${number}`} />
       ))}
     </>
   );
 }
 
-function Pop({ l, rel, id }: { l: Layout; rel: Seat; id: `e${number}` | `m${number}` }) {
+function Pop({ l, rel, id }: { l: Layout; rel: Spot; id: `e${number}` }) {
   const g = useRef<Group>(null);
   const m = medalSpot(l, rel);
   useEffect(() => {

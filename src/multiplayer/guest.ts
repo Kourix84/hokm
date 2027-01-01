@@ -1,6 +1,6 @@
 import type { AvatarId } from '@/session/players';
 import {
-  PROTOCOL_VERSION, isHostMessage, randomId, type CloseReason, type GuestAction, type HostMessage, type RefuseReason, type RoomInfo,
+  PROTOCOL_VERSION, isHostMessage, randomId, type CloseReason, type GuestAction, type HostMessage, type RefuseReason, type RoomInfo, type Succession,
 } from './protocol';
 import { NetError, type Link, type NetErrorKind, type Network } from './transport';
 
@@ -10,7 +10,8 @@ export type GuestStatus =
   | { step: 'waiting' }
   | { step: 'greeting'; info: RoomInfo }
   | { step: 'joined' }
-  | { step: 'reconnecting'; until: number }
+  /** `mayHost`: waiting has lasted long enough to offer running the room ourselves. `hosting`: we are trying to. */
+  | { step: 'reconnecting'; until: number; mayHost?: boolean; hosting?: boolean }
   | { step: 'failed'; reason: NetErrorKind | RefuseReason | CloseReason | 'hostLost' };
 
 export interface TokenStore {
@@ -76,8 +77,15 @@ export class RoomGuest {
   private beatAt = 0;
   private probe: ReturnType<typeof setTimeout> | null = null;
   rev = 0;
+  /** What we would need to carry on if the host never comes back. */
+  plan: Succession | null = null;
+  last: Extract<HostMessage, { type: 'STATE_SNAPSHOT' }> | null = null;
+  me: string | null = null;
+  /** Why the latest attempt to reach the room failed. */
+  trouble: NetErrorKind | null = null;
+  lostAt = 0;
 
-  constructor(private opts: GuestOptions) {
+  constructor(private opts: GuestOptions, private epoch = 0) {
     this.token = opts.tokens.get(opts.code);
   }
 
@@ -133,6 +141,11 @@ export class RoomGuest {
         if (raw.info.connected >= raw.info.humans) return this.fail('full');
         return this.opts.onStatus({ step: 'greeting', info: raw.info });
       case 'WELCOME':
+        // Somebody who was replaced while away still answers: look for the current host.
+        if (raw.epoch < this.epoch) return this.hangUp();
+        this.epoch = raw.epoch;
+        this.me = raw.playerId;
+        this.lostAt = 0;
         this.sid = raw.sid;
         this.token = raw.token;
         this.until = 0;
@@ -151,7 +164,11 @@ export class RoomGuest {
       case 'ROOM_CLOSED':
         this.opts.tokens.clear(this.opts.code);
         return this.fail(raw.reason);
+      case 'SUCCESSION':
+        this.plan = raw.plan;
+        return;
       case 'STATE_SNAPSHOT':
+        this.last = raw;
         this.rev = raw.view?.rev ?? 0;
         break;
     }
@@ -207,6 +224,7 @@ export class RoomGuest {
     if (this.done) return;
     // Lost before sitting down: nothing to restore.
     if (!this.sid) return this.fail('network');
+    this.lostAt ||= Date.now();
     if (!this.until) this.until = Date.now() + (this.opts.retryFor ?? 180_000);
     this.opts.onStatus({ step: 'reconnecting', until: this.until });
     this.tryAgain(300);
@@ -218,7 +236,8 @@ export class RoomGuest {
       if (this.done || this.link || this.dialing) return;
       try {
         await this.dial();
-      } catch {
+      } catch (e) {
+        this.trouble = e instanceof NetError ? e.kind : 'network';
         if (Date.now() > this.until) this.fail('hostLost');
         else this.tryAgain(2500);
       }
@@ -229,6 +248,13 @@ export class RoomGuest {
     if (this.done) return;
     this.dispose();
     this.opts.onStatus({ step: 'failed', reason });
+  }
+
+  get code(): string {
+    return this.opts.code;
+  }
+  get secret(): string | null {
+    return this.token;
   }
 
   leave(): void {

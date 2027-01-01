@@ -2,14 +2,14 @@ import { createDeck, rankOf, suitOf, type Card, type PlayerView, type Seat, type
 
 /** What an attentive player can deduce from public information. */
 export interface Memory {
-  /** Cards this player has not seen: they are in somebody else's hand or undealt. */
+  /** Cards this player has not seen: they are in somebody else's hand, undealt or thrown away. */
   unseen: Card[];
   /** voids[seat] holds the suits that seat has failed to follow. */
   voids: Set<Suit>[];
 }
 
 export function remember(v: PlayerView): Memory {
-  const seen = new Set<Card>(v.hand);
+  const seen = new Set<Card>([...v.hand, ...v.gone, ...(v.offer ? [v.offer] : [])]);
   const voids: Set<Suit>[] = [new Set(), new Set(), new Set(), new Set()];
   for (const t of [...v.history, v.trick]) {
     const lead = t.plays[0] && suitOf(t.plays[0].card);
@@ -18,7 +18,7 @@ export function remember(v: PlayerView): Memory {
       if (lead && suitOf(p.card) !== lead) voids[p.seat]!.add(lead);
     }
   }
-  return { unseen: createDeck().filter((c) => !seen.has(c)), voids };
+  return { unseen: createDeck(v.players).filter((c) => !seen.has(c)), voids };
 }
 
 /** No unseen card of the same suit outranks this one. */

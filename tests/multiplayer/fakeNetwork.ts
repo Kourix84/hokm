@@ -10,7 +10,7 @@ export class FakeNetwork implements Network {
 
   async host(code: string): Promise<HostTransport> {
     if (this.rooms.has(code)) throw new NetError('codeTaken');
-    const t: HostTransport = { onLink: null, onSignal: null, destroy: () => void this.rooms.delete(code) };
+    const t: HostTransport = { onLink: null, onSignal: null, destroy: () => void (this.rooms.get(code) === t && this.rooms.delete(code)) };
     this.rooms.set(code, t);
     return t;
   }
@@ -42,6 +42,13 @@ export class FakeNetwork implements Network {
     this.links.push({ guest, host });
     room.onLink?.(host);
     return guest;
+  }
+
+  /** A browser that dies without a word: its room and all its connections are gone. */
+  crash(code: string): void {
+    this.rooms.delete(code);
+    this.links.forEach((_, i) => this.cut(i));
+    this.links.length = 0;
   }
 
   /** Cuts a connection without either side asking for it. */

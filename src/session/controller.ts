@@ -1,22 +1,26 @@
 import { sound } from '@/audio/engine';
-import { explain } from '@/ai';
+import { explain, explainDraft } from '@/ai';
 import { think } from '@/ai/client';
 import {
-  cryptoRng, isValidState, legalCards, leadSuit, shuffle, viewFor, type Card, type Difficulty, type GameEvent, type GameState, type PlayerView, type Seat, type Suit, type Target,
+  cryptoRng, discardCount, legalCards, leadSuit, reviveState, seatsOf, shuffle, viewFor,
+  type Card, type Difficulty, type GameEvent, type GameState, type HouseRules, type PlayerView, type Players, type Seat, type Suit, type Target,
 } from '@/game';
 import { tNow } from '@/i18n';
-import { RoomGuest, sessionTokens, type GuestStatus } from '@/multiplayer/guest';
-import { RoomHost } from '@/multiplayer/host';
+import { sessionTokens } from '@/multiplayer/guest';
+import { reviveSave, type HostSave } from '@/multiplayer/host';
 import { network } from '@/multiplayer/network';
 import { cleanName, type ActionError, type GuestAction, type HostMessage, type HumanCount, type RoomConfig } from '@/multiplayer/protocol';
+import { RoomSession } from '@/multiplayer/session';
 import { NetError } from '@/multiplayer/transport';
 import { EMPTY_GAME, useGame } from '@/stores/gameStore';
 import { useProfile } from '@/stores/profileStore';
+import { useSettings } from '@/stores/settingsStore';
 import { safeStorage } from '@/stores/storage';
 import { useUi } from '@/stores/uiStore';
+import { dailyNumber, dealDaily, finishDaily, loadDaily, resultOf, saveDaily } from './daily';
 import { MatchDriver } from './driver';
-import { playEvents, resetEffects, showReaction } from './effects';
-import { AI_PLAYERS, aiBanter, aiSeat, type ReactionId, type SeatInfo } from './players';
+import { playEvents, resetEffects, showReaction, showThrow } from './effects';
+import { AI_PLAYERS, aiBanter, aiSeat, aiThrowBack, type ReactionId, type SeatInfo, type ThrowId } from './players';
 import type { Pace } from './timing';
 
 /** The one place where the interface meets a running game, whichever kind it is. */
@@ -32,8 +36,7 @@ interface SoloSave {
 }
 
 let driver: MatchDriver | null = null;
-let host: RoomHost | null = null;
-let guest: RoomGuest | null = null;
+let session: RoomSession | null = null;
 let soloStarted = 0;
 let soloElapsed = 0;
 let wakeLock: { release(): Promise<void> } | null = null;
@@ -70,9 +73,10 @@ export function loadSolo(): SoloSave | null {
   if (!raw) return null;
   try {
     const s = JSON.parse(raw) as SoloSave;
-    const seatsOk = Array.isArray(s.seats) && s.seats.length === 4 && s.seats.every((x) => typeof x.name === 'string');
-    const okay = s.v === 1 && isValidState(s.state) && s.state.phase !== 'matchEnd' && seatsOk && ['easy', 'medium', 'hard', 'expert'].includes(s.difficulty);
-    if (okay) return s;
+    const state = reviveState(s.state);
+    const seatsOk = !!state && Array.isArray(s.seats) && s.seats.length === state.players && s.seats.every((x) => typeof x.name === 'string');
+    const okay = s.v === 1 && seatsOk && state.phase !== 'matchEnd' && ['easy', 'medium', 'hard', 'expert'].includes(s.difficulty);
+    if (okay) return { ...s, state };
   } catch {
     /* handled below */
   }
@@ -86,22 +90,38 @@ const elapsedNow = () => soloElapsed + (soloStarted ? Date.now() - soloStarted :
 
 function saveSolo(): void {
   if (!driver) return;
-  if (driver.state.phase === 'matchEnd') return clearSolo();
   const g = useGame.getState();
+  if (g.daily) {
+    if (driver.state.phase !== 'matchEnd') saveDaily(g.daily, { state: driver.state, seats: g.seats, elapsedMs: elapsedNow() });
+    return;
+  }
+  if (driver.state.phase === 'matchEnd') return clearSolo();
   const save: SoloSave = { v: 1, state: driver.state, seats: g.seats, difficulty: soloDifficulty, pace: g.pace, elapsedMs: elapsedNow() };
   safeStorage.setItem(SAVE_KEY, JSON.stringify(save));
 }
 let soloDifficulty: Difficulty = 'medium';
 
-function runSolo(seats: SeatInfo[], o: { difficulty: Difficulty; target: Target; pace: Pace; resume?: GameState; elapsedMs?: number }): void {
+interface SoloOptions {
+  difficulty: Difficulty;
+  target: Target;
+  pace: Pace;
+  players?: Players;
+  rules?: HouseRules;
+  resume?: GameState;
+  elapsedMs?: number;
+  daily?: number;
+}
+
+function runSolo(seats: SeatInfo[], o: SoloOptions): void {
   leaveRooms();
   reset();
   soloDifficulty = o.difficulty;
   soloElapsed = o.elapsedMs ?? 0;
   soloStarted = Date.now();
-  useGame.setState({ mode: 'solo', seats, pace: o.pace });
+  useGame.setState({ mode: 'solo', seats, pace: o.pace, daily: o.daily ?? null });
   const publish = (events: GameEvent[]) => {
     if (!driver) return;
+    if (o.daily && events.some((e) => e.type === 'MATCH_COMPLETED')) finishDaily(o.daily, resultOf(viewFor(driver.state, 0)));
     apply(viewFor(driver.state, 0), events, null, elapsedNow());
     saveSolo();
     const b = aiBanter(events, seats, Math.random);
@@ -109,7 +129,8 @@ function runSolo(seats: SeatInfo[], o: { difficulty: Difficulty; target: Target;
   };
   driver = new MatchDriver({
     target: o.target, difficulty: o.difficulty, pace: o.pace, turnSeconds: 0, think, rng: cryptoRng,
-    isAuto: (s) => s !== 0, onUpdate: publish, ...(o.resume ? { resume: o.resume } : {}),
+    isAuto: (s) => s !== 0, onUpdate: publish,
+    ...(o.players ? { players: o.players } : {}), ...(o.rules ? { rules: o.rules } : {}), ...(o.resume ? { resume: o.resume } : {}),
   });
   if (o.resume) publish([]);
   ui().go('game');
@@ -123,7 +144,7 @@ function apply(view: PlayerView | null, events: GameEvent[], timer: { seat: Seat
     view,
     elapsedMs,
     timer: timer && { seat: timer.seat, endsAt: Date.now() + timer.remainingMs, totalMs: timer.totalMs },
-    ...(moved ? { pending: null, hint: null, trumpPick: null, trumpHover: null } : {}),
+    ...(moved ? { pending: null, hint: null, trumpPick: null, trumpHover: null, picked: [] } : {}),
     // A lifted card stays lifted while others play, and drops once it has left the hand.
     ...(prev.selected && !view?.hand.includes(prev.selected) ? { selected: null } : {}),
     ...(prev.hovered && !view?.hand.includes(prev.hovered) ? { hovered: null } : {}),
@@ -132,10 +153,23 @@ function apply(view: PlayerView | null, events: GameEvent[], timer: { seat: Seat
   if (view) playEvents(events, view);
 }
 
-export function startSolo(o: { difficulty: Difficulty; target: Target; pace: Pace }): void {
+/** Seats for us and as many computer players as the table needs. */
+export function startSolo(o: { difficulty: Difficulty; target: Target; pace: Pace; players: Players; rules: HouseRules }): void {
   const ids = shuffle(AI_PLAYERS.map((_, i) => i), cryptoRng);
   const me: SeatInfo = { seat: 0, kind: 'human', playerId: 'me', ...profile(), ready: true, host: false, link: 'online' };
-  runSolo([me, aiSeat(1, ids[0]!), aiSeat(2, ids[1]!), aiSeat(3, ids[2]!)], o);
+  runSolo([me, ...seatsOf(o.players).slice(1).map((s) => aiSeat(s, ids[s - 1]!))], o);
+}
+
+/** Today's hand: begins it, continues it, or shows how it went. */
+export function playDaily(): void {
+  const no = dailyNumber();
+  const day = loadDaily(no);
+  if (day.result) return ui().go('daily');
+  const fresh = dealDaily(no);
+  const me: SeatInfo = { seat: 0, kind: 'human', playerId: 'me', ...profile(), ready: true, host: false, link: 'online' };
+  runSolo([me, ...(day.run ? day.run.seats.slice(1) : fresh.seats)], {
+    daily: no, difficulty: 'hard', target: 1, pace: useSettings.getState().pace, resume: day.run?.state ?? fresh.state, elapsedMs: day.run?.elapsedMs ?? 0,
+  });
 }
 
 export function resumeSolo(): boolean {
@@ -148,8 +182,8 @@ export function resumeSolo(): boolean {
 
 export function restartSolo(): void {
   const g = useGame.getState();
-  if (g.mode !== 'solo' || !g.view) return;
-  runSolo(g.seats, { difficulty: soloDifficulty, target: g.view.target, pace: g.pace });
+  if (g.mode !== 'solo' || g.daily || !g.view) return;
+  runSolo(g.seats, { difficulty: soloDifficulty, target: g.view.target, pace: g.pace, players: g.view.players, rules: g.view.rules });
 }
 
 export function setPaused(paused: boolean): void {
@@ -168,6 +202,8 @@ export function setPaused(paused: boolean): void {
 /** Applies in-game changes to computer level and speed immediately. */
 export function tuneSolo(p: { difficulty?: Difficulty; pace?: Pace }): void {
   if (!driver) return;
+  // Everybody plays the daily hand against the same opponents.
+  if (useGame.getState().daily) delete p.difficulty;
   if (p.difficulty) soloDifficulty = p.difficulty;
   if (p.pace) useGame.setState({ pace: p.pace });
   driver.configure(p);
@@ -189,9 +225,12 @@ function onHostMessage(m: HostMessage): void {
       break;
     case 'STATE_SNAPSHOT': {
       const prev = useGame.getState();
+      const runs = (r: typeof m.room | null) => r?.seats.find((s) => s.host) ?? null;
+      const now = runs(m.room);
+      if (now && prev.room && runs(prev.room)?.playerId !== now.playerId && now.playerId !== prev.me) ui().toast('nowHost', { name: now.name });
       useGame.setState({ room: m.room, seats: m.room.seats, pace: m.room.config.pace });
       apply(m.view, m.events, m.timer, m.elapsedMs);
-      if (guest && !prev.room) ui().set({ roomTheme: m.room.config.theme });
+      if (prev.mode === 'guest' && !prev.room) ui().set({ roomTheme: m.room.config.theme });
       const target = m.room.status === 'lobby' ? 'lobby' : 'game';
       if (target === 'lobby' && prev.celebration) useGame.setState({ celebration: null });
       if (ui().screen !== target) ui().go(target);
@@ -203,6 +242,9 @@ function onHostMessage(m: HostMessage): void {
       break;
     case 'REACTION':
       showReaction(m.seat, m.reaction);
+      break;
+    case 'THROWN':
+      showThrow(m.from, m.to, m.item);
       break;
     case 'NOTICE': {
       const s = { PLAYER_JOINED: 'join', PLAYER_LEFT: 'leave', PLAYER_DISCONNECTED: 'lost', PLAYER_RECONNECTED: 'returned', AI_TOOK_OVER: 'leave', TEAMS_CHANGED: 'navigate' } as const;
@@ -220,71 +262,163 @@ function rejected(error: ActionError): void {
   if (error === 'mustFollowSuit' && lead) return ui().toast('mustFollow', { suit: tNow(lead) }, 'warn');
   const key = {
     notYourTurn: 'notYourTurn', stale: 'staleMove', duplicate: 'staleMove', cooldown: 'slowDown', notAllowed: 'notAllowed', seatTaken: 'seatTaken',
-    notHakem: 'notAllowed', wrongPhase: 'notYet', notYourCard: 'notYet', mustFollowSuit: 'notYet', badSuit: 'notYet', invalid: 'notYet',
+    notHakem: 'notAllowed', wrongPhase: 'notYet', notYourCard: 'notYet', mustFollowSuit: 'notYet', badSuit: 'notYet', badDiscard: 'notYet', invalid: 'notYet',
   } as const;
   ui().toast(key[error], undefined, 'warn');
 }
 
-export async function createRoom(config: RoomConfig, layout: { together: boolean; aiSeatFor3: Seat }): Promise<void> {
-  leaveRooms();
-  reset();
-  useGame.setState({ mode: 'host', hosting: 'opening', hostError: null });
-  let mine: RoomHost;
+/** The room we run, kept in this browser so that closing the page does not end it. */
+const ROOM_KEY = 'hokm:room';
+const BEAT_KEY = 'hokm:room:at';
+/** Marks the tab that runs the room: reloading that tab brings the room straight back. */
+const TAB_KEY = 'hokm:room:tab';
+const ROOM_LIFE = 6 * 3_600_000;
+
+const tabMark = (code?: string | null): string | null => {
   try {
-    mine = await RoomHost.create({
-      network, think, config, ...layout, ...profile(), onMessage: onHostMessage,
-      onSignal: (signal) => {
-        useGame.setState({ signal });
-        if (!signal) ui().toast('signalLost', undefined, 'warn');
-      },
-    });
-  } catch (e) {
-    if (useGame.getState().hosting === 'opening') useGame.setState({ hosting: 'idle', mode: null, hostError: e instanceof NetError ? e.kind : 'network' });
-    return;
+    if (code) sessionStorage.setItem(TAB_KEY, code);
+    else if (code === null) sessionStorage.removeItem(TAB_KEY);
+    return sessionStorage.getItem(TAB_KEY);
+  } catch {
+    return null;
   }
-  // The player may have backed out while the room was being registered.
-  if (useGame.getState().hosting !== 'opening') return mine.close();
-  host = mine;
-  useGame.setState({ hosting: 'open' });
-  sound('join');
-  void keepAwake(true);
+};
+
+function keepRoom(s: HostSave | null): void {
+  tabMark(s?.code ?? null);
+  if (s) safeStorage.setItem(ROOM_KEY, JSON.stringify(s));
+  else [ROOM_KEY, BEAT_KEY].forEach((k) => safeStorage.removeItem(k));
 }
 
-export function openRoom(code: string): void {
+/** A room of ours that was running not long ago. */
+export function loadRoom(): HostSave | null {
+  const raw = safeStorage.getItem(ROOM_KEY);
+  if (!raw) return null;
+  try {
+    const s = reviveSave(JSON.parse(raw));
+    if (s) {
+      const at = Math.max(s.at, Number(safeStorage.getItem(BEAT_KEY)) || 0);
+      if (Date.now() - at < ROOM_LIFE) return { ...s, at };
+    }
+  } catch {
+    /* unreadable: forget it */
+  }
+  keepRoom(null);
+  return null;
+}
+
+const showCode = (code: string | null) => window.history.replaceState(window.history.state, '', code ? `${location.pathname}?room=${code}` : location.pathname);
+
+function newSession(): RoomSession {
   leaveRooms();
   reset();
-  useGame.setState({ mode: 'guest', net: { step: 'connecting' } });
-  const mine = new RoomGuest({
-    network, code, tokens: sessionTokens, onMessage: onHostMessage,
-    onStatus: (s: GuestStatus) => {
-      if (guest !== mine) return;
-      const before = useGame.getState().net?.step;
+  const mine: RoomSession = new RoomSession({
+    network, think, tokens: sessionTokens,
+    onMessage: (m) => session === mine && onHostMessage(m),
+    onStatus: (s) => {
+      if (session !== mine) return;
+      const g = useGame.getState();
+      if (s.step === 'failed' && g.hosting === 'reopening') {
+        // The room stays saved, so the menu offers to try again.
+        session = null;
+        mine.suspend();
+        reset();
+        ui().go('menu');
+        return ui().toast('reopenFailed', undefined, 'warn');
+      }
       useGame.setState({ net: s });
-      if (s.step === 'reconnecting' && before !== 'reconnecting') sound('lost');
+      if (s.step === 'reconnecting' && g.net?.step !== 'reconnecting') sound('lost');
       if (s.step === 'joined') void keepAwake(true);
       if (s.step === 'failed') void keepAwake(false);
     },
+    onRole: (role, me) => {
+      if (session !== mine) return;
+      const was = useGame.getState();
+      if (role === 'host') {
+        useGame.setState({ mode: 'host', hosting: 'open', me, net: null, signal: true });
+        showCode(null);
+        if (was.mode === 'guest') ui().toast('youHost', undefined, 'gold');
+        sound(was.mode === 'guest' ? 'crown' : 'join');
+        void keepAwake(true);
+      } else {
+        useGame.setState({ mode: 'guest', hosting: 'idle', me });
+        const code = mine.guest?.code;
+        if (code) {
+          ui().set({ code });
+          showCode(code);
+        }
+      }
+    },
+    onReopening: (on) => session === mine && on && useGame.setState({ mode: 'host', hosting: 'reopening' }),
+    onSignal: (signal) => {
+      if (session !== mine) return;
+      useGame.setState({ signal });
+      if (!signal) ui().toast('signalLost', undefined, 'warn');
+    },
+    onSave: (s) => session === mine && keepRoom(s),
+    onBeat: () => session === mine && safeStorage.setItem(BEAT_KEY, String(Date.now())),
   });
-  guest = mine;
-  void mine.connect();
+  session = mine;
+  return mine;
+}
+
+export async function createRoom(config: RoomConfig, layout: { together: boolean; aiSeatFor3: Seat }): Promise<void> {
+  const mine = newSession();
+  useGame.setState({ mode: 'host', hosting: 'opening', hostError: null });
+  try {
+    await mine.create(config, { ...layout, ...profile() });
+  } catch (e) {
+    if (session !== mine) return;
+    session = null;
+    useGame.setState({ hosting: 'idle', mode: null, hostError: e instanceof NetError ? e.kind : 'network' });
+  }
+}
+
+export function openRoom(code: string): void {
+  const mine = newSession();
+  useGame.setState({ mode: 'guest', net: { step: 'connecting' } });
+  void mine.join(code);
+}
+
+/** Opens our own room again under the same code, or joins it if a friend runs it by now. */
+export function reopenRoom(): boolean {
+  const save = loadRoom();
+  if (!save) return false;
+  const mine = newSession();
+  useGame.setState({ mode: 'host', hosting: 'reopening' });
+  void mine.reopen(save);
+  return true;
+}
+
+/** After a reload of the page that ran a room. */
+export function reopenAfterReload(invited: string | null): boolean {
+  const code = tabMark();
+  return !!code && (!invited || invited === code) && loadRoom()?.code === code && reopenRoom();
 }
 
 export const sitDown = (): void => {
   const { name, avatar } = profile();
-  guest?.join(name, avatar);
+  session?.guest?.join(name, avatar);
 };
 
-function leaveRooms(): void {
-  host?.close();
-  host = null;
-  guest?.leave();
-  guest = null;
+function leaveRooms(passOn = false): void {
+  // Still set while it says goodbye, so that it can clear what was saved.
+  session?.leave(passOn);
+  session = null;
 }
 
 /** Leaves whatever is running and returns to the menu. Solo games stay saved. */
 export function leave(): void {
+  exit(false);
+}
+/** The host goes, the room stays: the friend who is first in line runs it from now on. */
+export function leaveToFriends(): void {
+  exit(true);
+}
+
+function exit(passOn: boolean): void {
   if (driver && useGame.getState().mode === 'solo') saveSolo();
-  leaveRooms();
+  leaveRooms(passOn);
   reset();
   void keepAwake(false);
   if (location.search.includes('room=')) window.history.replaceState(null, '', location.pathname);
@@ -293,8 +427,7 @@ export function leave(): void {
 }
 
 function send(action: GuestAction): void {
-  if (host) host.perform(action);
-  else guest?.send(action);
+  session?.send(action);
 }
 
 export const room = {
@@ -303,19 +436,22 @@ export const room = {
   askSwap: (seat: Seat) => send({ type: 'REQUEST_SWAP', seat }),
   answerSwap: (accept: boolean) => send({ type: 'ANSWER_SWAP', accept }),
   syncProfile: () => send({ type: 'CHANGE_AVATAR', ...profile() }),
-  rematch: () => (host ? host.rematch() : send({ type: 'REQUEST_REMATCH' })),
-  start: () => host?.start() ?? false,
-  canStart: () => host?.canStart() ?? false,
-  swap: (a: Seat, b: Seat) => host?.swapSeats(a, b),
-  shuffleTeams: () => host?.shuffleTeams(),
-  kick: (id: string) => host?.kick(id),
-  configure: (p: Partial<Omit<RoomConfig, 'humans'>>) => host?.setConfig(p),
-  setHumans: (n: HumanCount) => host?.setHumans(n) ?? false,
-  toLobby: () => host?.toLobby(),
+  rematch: () => (session?.host ? session.host.rematch() : send({ type: 'REQUEST_REMATCH' })),
+  start: () => session?.host?.start() ?? false,
+  swap: (a: Seat, b: Seat) => session?.host?.swapSeats(a, b),
+  shuffleTeams: () => session?.host?.shuffleTeams(),
+  kick: (id: string) => session?.host?.kick(id),
+  configure: (p: Partial<Omit<RoomConfig, 'humans' | 'players'>>) => session?.host?.setConfig(p),
+  setTable: (players: Players, humans: HumanCount) => session?.host?.setTable(players, humans) ?? false,
+  toLobby: () => session?.host?.toLobby(),
+  /** Carry on without a host who has disappeared. */
+  takeOver: () => void session?.takeOver(),
+  /** Whether a friend could run the room if we left now. */
+  hasFriends: () => session?.host?.linked() ?? false,
   /** Reshuffles teams and starts again without a detour through the lobby. */
   shuffleRematch: () => {
-    host?.shuffleTeams();
-    host?.rematch();
+    session?.host?.shuffleTeams();
+    session?.host?.rematch();
   },
 };
 
@@ -351,24 +487,81 @@ export function callTrump(suit: Suit): void {
   else send({ type: 'SELECT_TRUMP', suit });
 }
 
+/** Cards the player on turn has to throw away now (two players). */
+export const mustDiscard = (v: PlayerView): number => (v.phase === 'discard' && v.turn === v.you ? discardCount(v, v.you) : 0);
+
+export function pickDiscard(card: Card): void {
+  const { view: v, picked, pending } = useGame.getState();
+  const n = v ? mustDiscard(v) : 0;
+  if (!n || pending) return;
+  sound('select');
+  // One more than allowed replaces the card marked first.
+  useGame.setState({ picked: picked.includes(card) ? picked.filter((c) => c !== card) : [...picked, card].slice(-n), hint: null });
+}
+
+export function throwAway(): void {
+  const { view: v, picked, pending } = useGame.getState();
+  if (!v || pending || !mustDiscard(v) || picked.length !== mustDiscard(v)) return;
+  useGame.setState({ pending: 'discard' });
+  if (driver) driver.discard(0, picked);
+  else send({ type: 'DISCARD', cards: picked });
+}
+
+/** Two players: keep the card from the stock, or pass it and take the next one unseen. */
+export function decideDraft(keep: boolean): void {
+  const { view: v, pending } = useGame.getState();
+  if (!v || pending || v.phase !== 'draft' || v.turn !== v.you) return;
+  useGame.setState({ pending: 'draft' });
+  if (driver) driver.draft(0, keep);
+  else send({ type: 'DRAFT', keep });
+}
+
 let lastReaction = 0;
-export function react(id: ReactionId): void {
+const tooSoon = (): boolean => {
   const now = Date.now();
-  if (now - lastReaction < 1600) return ui().toast('slowDown');
+  if (now - lastReaction < 1600) {
+    ui().toast('slowDown');
+    return true;
+  }
   lastReaction = now;
+  return false;
+};
+
+/** Sends a tomato, a slipper, a glass of tea or a flower to somebody's seat. */
+export function throwAt(item: ThrowId, to: Seat): void {
+  if (tooSoon()) return;
+  if (useGame.getState().mode !== 'solo') return send({ type: 'THROW', item, to });
+  showThrow(0, to, item);
+  const back = aiThrowBack(item, Math.random);
+  const { resetKey } = useGame.getState();
+  if (back) setTimeout(() => useGame.getState().mode === 'solo' && useGame.getState().resetKey === resetKey && showThrow(to, 0, back), 1900);
+}
+
+export function react(id: ReactionId): void {
+  if (tooSoon()) return;
   if (useGame.getState().mode === 'solo') showReaction(0, id);
   else send({ type: 'SEND_REACTION', reaction: id });
 }
 
+const HINT_FOR = { playing: 'card', chooseTrump: 'trump', discard: 'discard', draft: 'draft' } as const;
+export const canHint = (v: PlayerView): boolean => v.turn === v.you && v.phase in HINT_FOR;
+
 export async function askHint(): Promise<void> {
   const v = useGame.getState().view;
-  if (!v || v.turn !== v.you || (v.phase !== 'playing' && v.phase !== 'chooseTrump')) return;
-  const a = await think({ kind: v.phase === 'playing' ? 'card' : 'trump', view: v, difficulty: 'expert' });
+  if (!v || !canHint(v)) return;
+  const a = await think({ kind: HINT_FOR[v.phase as keyof typeof HINT_FOR], view: v, difficulty: 'expert' });
   if (useGame.getState().view?.rev !== v.rev) return;
-  useGame.setState({
-    hint: a.kind === 'card' ? { card: a.card, suit: null, reason: explain(v, a.card) } : { card: null, suit: a.suit, reason: 'hintTrump' },
-    ...(a.kind === 'card' ? { selected: a.card } : { trumpPick: a.suit }),
-  });
+  const none = { card: null, suit: null };
+  switch (a.kind) {
+    case 'card':
+      return useGame.setState({ hint: { card: a.card, suit: null, reason: explain(v, a.card) }, selected: a.card });
+    case 'trump':
+      return useGame.setState({ hint: { card: null, suit: a.suit, reason: 'hintTrump' }, trumpPick: a.suit });
+    case 'discard':
+      return useGame.setState({ hint: { ...none, reason: 'throwLow' }, picked: a.cards });
+    case 'draft':
+      return useGame.setState({ hint: { ...none, keep: a.keep, reason: explainDraft(v, a.keep) } });
+  }
 }
 
 // ---- browser events ----------------------------------------------------------
@@ -379,8 +572,7 @@ export function installLifecycle(): void {
       if (driver) saveSolo();
       return;
     }
-    guest?.wake();
-    host?.wake();
+    session?.wake();
     if (useGame.getState().mode) {
       wakeLock = null;
       void keepAwake(true);
@@ -389,23 +581,16 @@ export function installLifecycle(): void {
   });
   addEventListener('online', () => {
     ui().set({ online: true });
-    guest?.wake();
-    host?.wake();
+    session?.wake();
   });
   addEventListener('offline', () => {
     ui().set({ online: false });
     ui().toast('offlineSolo', undefined, 'warn');
   });
-  addEventListener('beforeunload', (e) => {
-    if (host && useGame.getState().seats.some((s) => s.kind === 'human' && !s.host)) {
-      e.preventDefault();
-      e.returnValue = '';
-    }
-  });
   addEventListener('pagehide', (e) => {
     if (e.persisted) return;
-    host?.close();
-    guest?.dispose();
+    if (driver) saveSolo();
+    // Perhaps only a reload. A room is not closed: we reopen it, or a friend carries on.
+    session?.suspend();
   });
 }
-

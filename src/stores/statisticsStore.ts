@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { otherTeam, partnerOf, teamOf, type HandResult, type PlayerView, type Suit } from '@/game';
+import { partnerOf, teamOf, type HandResult, type PlayerView, type Suit } from '@/game';
 import type { SeatInfo } from '@/session/players';
 import { jsonStorage } from './storage';
 
@@ -61,7 +61,7 @@ function unlock(s: Stats, extra: AchievementId[] = []): { stats: Stats; fresh: A
 }
 
 export function recordHand(s: Stats, v: PlayerView, r: HandResult) {
-  const won = teamOf(v.you) === r.winner;
+  const won = teamOf(v.you, v.players) === r.winner;
   const hakem = r.hakem === v.you;
   return unlock({
     ...s,
@@ -76,19 +76,21 @@ export function recordHand(s: Stats, v: PlayerView, r: HandResult) {
 }
 
 export function recordMatch(s: Stats, v: PlayerView, seats: readonly SeatInfo[], opts: { online: boolean; room: string; ms: number }) {
-  const team = teamOf(v.you);
+  const team = teamOf(v.you, v.players);
   const won = v.winner === team;
   const streak = won ? s.streak + 1 : 0;
-  const mate = seats[partnerOf(v.you)]!;
-  const key = `${opts.room}:${mate.playerId ?? mate.name}`;
-  const partnerRun = !won ? { key: '', wins: 0 } : { key, wins: s.partnerRun.key === key ? s.partnerRun.wins + 1 : 1 };
-  const comeback = won && v.target === 7 && v.tally.scoreLog.some((x) => x[otherTeam(team)] >= 6 && x[team] <= 3);
+  const beside = partnerOf(v.you, v.players);
+  const mate = beside === null ? null : seats[beside]!;
+  const key = mate ? `${opts.room}:${mate.playerId ?? mate.name}` : '';
+  // Matches without a partner leave the run as it is.
+  const partnerRun = !mate ? s.partnerRun : !won ? { key: '', wins: 0 } : { key, wins: s.partnerRun.key === key ? s.partnerRun.wins + 1 : 1 };
+  const comeback = won && v.target === 7 && v.tally.scoreLog.some((x) => x[team] <= 3 && x.some((other, i) => i !== team && other >= 6));
 
   const rivals = { ...s.rivals };
   for (const p of seats) {
     if (p.kind !== 'human' || p.seat === v.you) continue;
     const r = { ...(rivals[p.name] ?? { withW: 0, withL: 0, vsW: 0, vsL: 0 }) };
-    const side = teamOf(p.seat) === team ? 'with' : 'vs';
+    const side = teamOf(p.seat, v.players) === team ? 'with' : 'vs';
     r[`${side}${won ? 'W' : 'L'}`]++;
     rivals[p.name] = r;
   }

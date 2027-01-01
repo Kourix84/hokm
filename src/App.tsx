@@ -6,6 +6,7 @@ import { GameScreen } from './components/game/GameScreen';
 import { NetGuard, Overlays } from './components/game/Overlays';
 import { Lobby } from './components/lobby/Lobby';
 import { MainMenu } from './components/menus/MainMenu';
+import { DailyScreen } from './components/menus/Daily';
 import { Customize, HowTo, Settings, Statistics } from './components/menus/Pages';
 import { CreateRoom, JoinRoom, SoloSetup } from './components/menus/Setup';
 import { Toasts } from './components/ui';
@@ -83,6 +84,7 @@ export function App() {
           {screen === 'solo' && <SoloSetup />}
           {screen === 'create' && <CreateRoom />}
           {screen === 'join' && <JoinRoom />}
+          {screen === 'daily' && <DailyScreen onClose={toMenu} />}
           {screen === 'stats' && <Statistics />}
           {screen === 'howto' && <HowTo />}
           {screen === 'customize' && <Customize />}
@@ -90,7 +92,7 @@ export function App() {
           {screen === 'lobby' && <Lobby flat={flat} />}
           {screen === 'game' && <GameScreen flat={flat} wake={nudge} />}
           <AnimatePresence mode="wait">{overlay !== 'none' && <Overlays key={overlay} kind={overlay} />}</AnimatePresence>
-          {(screen === 'lobby' || screen === 'game') && <NetGuard />}
+          <NetGuard />
           <Toasts />
           <div className="sr" aria-live="assertive">{announcement}</div>
         </Boundary>

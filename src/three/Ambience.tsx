@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, NormalBlending, Object3D, ShaderMaterial, Shape, ShapeGeometry, Vector2, type InstancedMesh, type PerspectiveCamera, type Points } from 'three';
-import { relativeSeat, teamOf } from '@/game';
+import { sideOf, spotOf } from '@/game';
 import { speed } from '@/session/effects';
 import { useGame } from '@/stores/gameStore';
 import { effectiveAnim } from '@/stores/settingsStore';
@@ -171,10 +171,10 @@ function Sparks({ l, count }: { l: Layout; count: number }) {
         if (!v || v.phase !== 'trickEnd' || b.view?.phase === 'trickEnd' || b.view?.matchId !== v.matchId || effectiveAnim() !== 'full') return;
         const won = v.history.at(-1);
         if (!won) return;
-        const mine = teamOf(won.winner) === teamOf(v.you);
+        const mine = sideOf(won.winner, v.you, v.players) === 0;
         // Together with the card rising from the table.
         setTimeout(() => {
-          const at = trickSpot(l, relativeSeat(won.winner, v.you));
+          const at = trickSpot(l, spotOf(won.winner, v.you, v.players));
           ref.current?.position.set(at.x, 0.3, at.z);
           mat.uniforms.uColor!.value.set(mine ? '#ffc94f' : '#ffb08a');
           born.current = performance.now();

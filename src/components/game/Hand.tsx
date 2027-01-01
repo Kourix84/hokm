@@ -3,7 +3,7 @@ import { sortHand, type Card } from '@/game';
 import { faceUrl } from '@/art/cardPainter';
 import { sound } from '@/audio/engine';
 import { useT } from '@/i18n';
-import { playCard, whyNot } from '@/session/controller';
+import { mustDiscard, pickDiscard, playCard, whyNot } from '@/session/controller';
 import { useGame } from '@/stores/gameStore';
 import { useSettings } from '@/stores/settingsStore';
 import { useUi } from '@/stores/uiStore';
@@ -22,7 +22,7 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
   const { t, card: nameOf } = useT();
   const l = useLayout((s) => s.l);
   const view = useGame((s) => s.view)!;
-  const { selected, hovered, pending, hint } = useGame();
+  const { selected, hovered, pending, hint, picked } = useGame();
   const { sort, confirm, highlight } = useSettings();
   const style = useFaceStyle();
   const hand = sortHand(view.hand, view.trump, sort);
@@ -33,6 +33,7 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
   const [focus, setFocus] = useState(0);
 
   const myTurn = view.phase === 'playing' && view.turn === view.you;
+  const choosing = mustDiscard(view) > 0;
   const active = selected ? hand.indexOf(selected) : hovered ? hand.indexOf(hovered) : -1;
   const slots = handSlots(l, hand.length, active);
   const w = l.cardW;
@@ -57,6 +58,7 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
       swallow.current = false;
       return;
     }
+    if (choosing) return pickDiscard(card);
     const reason = whyNot(card);
     if (reason === 'wrongPhase' && view.phase !== 'trickEnd') return;
     if (selected === card || (!confirm && !reason) || reason === 'mustFollowSuit') return void playCard(card);
@@ -96,7 +98,10 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
     drag.card = null;
     if (!p.dragging) {
       // A swipe on a card that cannot be played still deserves the explanation.
-      if (quick) {
+      if (quick && choosing) {
+        swallow.current = true;
+        pickDiscard(p.card);
+      } else if (quick) {
         swallow.current = true;
         playCard(p.card);
       }
@@ -124,7 +129,7 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
       {hand.map((card, i) => {
         const s = slots[i]!;
         const legal = !myTurn || view.legal.includes(card);
-        const lift = card === selected || card === pending || (hint?.card === card && !selected) ? 0.24 : card === hovered ? 0.13 : 0;
+        const lift = card === selected || card === pending || picked.includes(card) || (hint?.card === card && !selected) ? 0.24 : card === hovered ? 0.13 : 0;
         const p = pull?.card === card ? pull : null;
         const css: CSSProperties = {
           width: w,
@@ -141,8 +146,8 @@ export function Hand({ flat, wake }: { flat: boolean; wake: () => void }) {
             style={css}
             tabIndex={i === Math.min(focus, hand.length - 1) ? 0 : -1}
             aria-label={myTurn && legal ? t('playCard', { card: nameOf(card) }) : nameOf(card)}
-            aria-pressed={card === selected}
-            aria-disabled={!myTurn || !legal}
+            aria-pressed={card === selected || picked.includes(card)}
+            aria-disabled={!choosing && (!myTurn || !legal)}
             onClick={() => tap(card)}
             onPointerDown={(e) => down(e, card)}
             onPointerMove={move}
