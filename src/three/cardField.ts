@@ -1,10 +1,10 @@
 import { Color, Group, Mesh, MeshStandardMaterial, Quaternion, Vector3, type BufferGeometry, type Material } from 'three';
-import { nextSeat, relativeSeat, sortHand, teamOf, winningPlay, type Card, type Seat } from '@/game';
+import { seatAt, seatsOf, sideOf, sortHand, spotOf, teamsOf, winningPlay, type Card, type Players, type Seat, type Spot } from '@/game';
 import { speed } from '@/session/effects';
 import { T } from '@/session/timing';
 import { useGame } from '@/stores/gameStore';
 import { effectiveAnim, useSettings } from '@/stores/settingsStore';
-import { CARD_H, HAND_DIST, deckSpot, fanSpot, handPoint, handScale, handSlots, pileSpot, trickSpot, type Layout } from '@/table/layout';
+import { CARD_H, HAND_DIST, STOCK, deckSpot, fanSpot, goneSpot, handPoint, handScale, handSlots, offerSpot, pileSpot, trickSpot, type Layout } from '@/table/layout';
 import { drag } from '@/table/drag';
 import { CARD_T, makeCardGeometry } from './geometry';
 import { moved, wake } from './pump';
@@ -62,10 +62,10 @@ const twist = new Quaternion();
 const NORMAL = new Color('#efefef');
 const DIM = new Color('#7f7f7f');
 
-/** Order in which the k-th card of a seat leaves the deck: 5 to the others, then 4 and 4 to all. */
-function dealOrder(fromHakem: number, j: number): number {
+/** Order in which the k-th card of a seat leaves the deck: 5 to the others, then rounds of 4 to all. */
+function dealOrder(fromHakem: number, j: number, n: number): number {
   if (j < 5) return (fromHakem - 1) * 5 + j;
-  return (j < 9 ? 15 : 31) + fromHakem * 4 + ((j - 5) % 4);
+  return (n - 1) * 5 + Math.floor((j - 5) / 4) * 4 * n + fromHakem * 4 + ((j - 5) % 4);
 }
 
 export class CardField {
@@ -74,7 +74,7 @@ export class CardField {
   private geometry = makeCardGeometry();
   /** Face-down cards need no face, which halves their cost. */
   private hidden = makeCardGeometry(false);
-  private last = { match: '', hand: -1, phase: '', rev: -1, reset: -1, layout: null as Layout | null };
+  private last = { match: '', hand: -1, phase: '', rev: -1, reset: -1, layout: null as Layout | null, home: '' };
   /** Body currently winning the trick, for the light frame that follows it. */
   winning: { mesh: Mesh; gold: boolean; trump: boolean } | null = null;
 
@@ -99,8 +99,7 @@ export class CardField {
     return { p: new Vector3(x, y, z), q: lying(rotY, up), s };
   }
 
-  private deckPose(l: Layout, i: number, rel: number | null): Pose {
-    const { x, z } = rel === null ? { x: 0, z: 0 } : deckSpot(l, rel);
+  private deckPose(i: number, { x, z }: { x: number; z: number }): Pose {
     return this.pose(x + ((i * 37) % 7) * 0.0012, 0.012 + i * CARD_T * 0.92, z + ((i * 23) % 5) * 0.0015, 0.05 + ((i * 13) % 9) * 0.002, false, 0.92);
   }
 
@@ -115,11 +114,11 @@ export class CardField {
     return this.pose(f.x + lx * c + lz * s, 0.03 + i * 0.008, f.z - lx * s + lz * c, f.rot - k * 0.045, false, l.portrait ? 0.62 : 0.72);
   }
 
-  private pilePose(l: Layout, ours: boolean, i: number): Pose {
-    const o = pileSpot(l, ours);
-    const trick = Math.floor(i / 4);
-    const side = ours ? -1 : 1;
-    return this.pose(o.x + side * trick * 0.13, 0.014 + i * 0.0085, o.z + (trick % 2) * 0.05, 0.16 * (((trick * 3) % 5) - 2) * 0.5, false, 0.6);
+  private pilePose(l: Layout, side: number, n: Players, i: number): Pose {
+    const o = pileSpot(l, side, n);
+    const trick = Math.floor(i / n);
+    const inwards = o.x > 0 ? -1 : 1;
+    return this.pose(o.x + inwards * trick * 0.13, 0.014 + i * 0.0085, o.z + (trick % 2) * 0.05, 0.16 * (((trick * 3) % 5) - 2) * 0.5, false, 0.6);
   }
 
   private trickPose(l: Layout, rel: number, order: number, raised: boolean): Pose {
@@ -249,37 +248,43 @@ export class CardField {
   // ---- reading the state -----------------------------------------------------
 
   sync(l: Layout): void {
-    const { view: v, selected, hovered, hint, pending, resetKey } = useGame.getState();
+    const { view: v, selected, hovered, hint, pending, picked, resetKey } = useGame.getState();
     const set = useSettings.getState();
     const relaid = this.last.layout !== l;
     if (!v) {
       this.still(l, this.last.match !== '' || this.last.phase === '');
-      this.last = { match: '', hand: -1, phase: 'menu', rev: -1, reset: resetKey, layout: l };
+      this.last = { match: '', hand: -1, phase: 'menu', rev: -1, reset: resetKey, layout: l, home: '' };
       return;
     }
     const f = Math.max(speed(), 0.02);
     const newMatch = this.last.match !== v.matchId;
-    const jump = (newMatch && v.phase !== 'hakemDraw') || (!newMatch && this.last.reset !== resetKey) || effectiveAnim() === 'instant';
+    const n = v.players;
+    // The daily hand skips the draw for the first Hakem and begins with the shuffle.
+    const opening = v.phase === 'hakemDraw' || (v.target === 1 && v.phase === 'chooseTrump');
+    const jump = (newMatch && !opening) || (!newMatch && this.last.reset !== resetKey) || effectiveAnim() === 'instant';
     const newHand = !jump && (this.last.hand !== v.handNo || newMatch) && v.phase === 'chooseTrump';
     const starting = !jump && newMatch && v.phase === 'hakemDraw';
     const dealt = !jump && v.phase === 'dealing' && this.last.phase !== 'dealing';
     const collected = !jump && this.last.phase === 'trickEnd' && v.phase !== 'trickEnd';
     const resolved = v.phase === 'trickEnd' && this.last.phase !== 'trickEnd';
-    const rel = (s: Seat) => relativeSeat(s, v.you);
-    const dealer = v.phase === 'hakemDraw' ? null : rel(v.dealer);
+    const rel = (s: Seat) => spotOf(s, v.you, n);
+    const drawing = n === 2 && (v.phase === 'discard' || v.phase === 'draft');
+    const home = v.phase === 'hakemDraw' ? { x: 0, z: 0 } : drawing ? STOCK : deckSpot(l, rel(v.dealer));
 
-    if (newHand || starting) this.gather(l, dealer, f, newHand);
+    if (newHand || starting) this.gather(home, f, newHand);
 
     // 1. What has to be where.
     const hand = sortHand(v.hand, v.trump, set.sort);
-    const ours = v.tricks[teamOf(v.you)];
-    const theirs = v.tricks[teamOf(nextSeat(v.you))];
     const wants: Want[] = [];
     v.trick.plays.forEach((p, i) => wants.push({ loc: 'trick', idx: i, face: p.card, from: rel(p.seat) === 0 ? 'hand' : `fan${rel(p.seat)}` }));
     if (v.phase === 'hakemDraw') v.draw.forEach((p, i) => wants.push({ loc: 'draw', idx: i, face: p.card }));
-    for (const [loc, n] of [['pile0', ours * 4], ['pile1', theirs * 4]] as const) for (let i = 0; i < n; i++) wants.push({ loc, idx: i, face: null, from: 'trick' });
-    for (const s of [0, 1, 2, 3] as Seat[]) if (s !== v.you) for (let i = 0; i < v.counts[s]; i++) wants.push({ loc: `fan${rel(s)}`, idx: i, face: null });
+    for (const t of teamsOf(n)) for (let i = 0; i < v.tricks[t] * n; i++) wants.push({ loc: `pile${sideOf(t, v.you, n)}`, idx: i, face: null, from: 'trick' });
+    for (const s of seatsOf(n)) if (s !== v.you) for (let i = 0; i < v.counts[s]; i++) wants.push({ loc: `fan${rel(s)}`, idx: i, face: null });
     hand.forEach((c, i) => wants.push({ loc: 'hand', idx: i, face: c }));
+    // Every card on offer has its own number, so a passed one is not mistaken for the next.
+    if (v.phase === 'draft' && v.stock > 0) wants.push({ loc: 'offer', idx: v.discards, face: v.offer });
+    // Last, because whatever a hand has just let go of ends up here.
+    for (let i = 0; i < v.discards; i++) wants.push({ loc: 'gone', idx: i, face: null });
 
     const free = new Set(this.bodies);
     const chosen = new Map<Want, Body>();
@@ -293,8 +298,8 @@ export class CardField {
     for (const w of wants) {
       if (chosen.has(w)) continue;
       const pool = [...free];
-      const same = w.face ? undefined : pool.filter((b) => b.loc === w.loc).sort((a, b) => a.idx - b.idx)[0];
-      const origin = pool.filter((b) => b.loc === w.from);
+      const same = w.face ? undefined : pool.filter((b) => b.loc === w.loc && (w.loc !== 'offer' || b.idx === w.idx)).sort((a, b) => a.idx - b.idx)[0];
+      const origin = w.loc === 'gone' ? pool.filter((b) => b.loc !== 'deck' && b.loc !== 'gone') : pool.filter((b) => b.loc === w.from);
       const deck = pool.filter((b) => b.loc === 'deck').sort((a, b) => b.idx - a.idx)[0];
       take(w, same ?? origin[Math.floor(origin.length / 2)] ?? deck ?? pool[0]);
     }
@@ -334,11 +339,12 @@ export class CardField {
         }
         case 'pile0':
         case 'pile1':
-          pose = this.pilePose(l, w.loc === 'pile0', w.idx);
+        case 'pile2':
+          pose = this.pilePose(l, Number(w.loc[4]), n, w.idx);
           if (moved && collected && last && from === 'trick') {
             // Slip under the winning card, then sweep the packet to the winner's side.
-            const under = this.trickPose(l, rel(last.winner), w.idx % 4, false);
-            under.p.y = b.face === last.plays.find((p) => p.seat === last.winner)?.card ? 0.1 : 0.03 + (w.idx % 4) * 0.012;
+            const under = this.trickPose(l, rel(last.winner), w.idx % n, false);
+            under.p.y = b.face === last.plays.find((p) => p.seat === last.winner)?.card ? 0.1 : 0.03 + (w.idx % n) * 0.012;
             this.fly(b, under, 170 * f, { fresh: true, soft: true });
             this.fly(b, pose, 400 * f, { arc: 0.7, soft: true });
             b.mesh.castShadow = true;
@@ -357,10 +363,27 @@ export class CardField {
           opt.arc = 0.7;
           break;
         }
+        case 'offer': {
+          const mine = v.turn === v.you;
+          const spot = offerSpot(l, mine);
+          pose = this.pose(spot.x, mine ? 0.3 : 0.06, spot.z, 0, !!w.face, spot.scale);
+          dur = 300 * f;
+          opt.at = this.last.phase === 'draft' ? 190 * f : 420 * f;
+          opt.arc = 0.5;
+          break;
+        }
+        case 'gone': {
+          const spot = goneSpot(l);
+          pose = this.pose(spot.x + ((w.idx * 7) % 5) * 0.03, 0.014 + w.idx * 0.0085, spot.z + ((w.idx * 3) % 4) * 0.03, 0.2 + ((w.idx * 5) % 7) * 0.05, false, 0.62);
+          dur = 330 * f;
+          opt.arc = 0.5;
+          if (b.face) opt.onEnd = () => this.setFace(b, null);
+          break;
+        }
         case 'hand': {
           const legal = myTurn && set.highlight;
           const ok = !legal || v.legal.includes(w.face!);
-          const lift = w.face === pending ? 0.3 : w.face === selected || (hint?.card === w.face && !selected) ? 0.24 : w.face === hovered ? 0.13 : legal && ok ? 0.035 : 0;
+          const lift = w.face === pending || picked.includes(w.face!) ? 0.3 : w.face === selected || (hint?.card === w.face && !selected) ? 0.24 : w.face === hovered ? 0.13 : legal && ok ? 0.035 : 0;
           pose = this.handPose(l, w.idx, hand.length, lift, active);
           const m = b.mesh.material[0] as MeshStandardMaterial;
           m.color.copy(ok ? NORMAL : DIM);
@@ -370,7 +393,7 @@ export class CardField {
             opt.at = (T.shuffle + v.hand.indexOf(w.face!) * 90) * f;
             dur = 380 * f;
           } else if (moved && dealt) {
-            opt.at = (T.trumpShow + dealOrder((v.you - v.hakem + 4) % 4, v.hand.indexOf(w.face!)) * T.dealStep) * f;
+            opt.at = (T.trumpShow + dealOrder((v.you - v.hakem + n) % n, v.hand.indexOf(w.face!), n) * T.dealStep) * f;
             dur = 380 * f;
           } else if (dealt && !jump) {
             this.fly(b, pose, 300 * f, { at: T.trumpShow * f, soft: true });
@@ -379,15 +402,16 @@ export class CardField {
           break;
         }
         default: {
-          const r = Number(w.loc[3]);
-          pose = this.fanPose(l, r, w.idx, v.counts[(v.you + r) % 4]!);
+          const r = Number(w.loc[3]) as Spot;
+          const s = seatAt(r, v.you, n)!;
+          pose = this.fanPose(l, r, w.idx, v.counts[s]);
           dur = 180;
           if (moved && newHand) {
             opt.at = (T.shuffle + w.idx * 90) * f;
             dur = 360 * f;
             opt.arc = 0.55;
           } else if (moved && dealt) {
-            opt.at = (T.trumpShow + dealOrder((v.you + r - v.hakem + 4) % 4, w.idx) * T.dealStep) * f;
+            opt.at = (T.trumpShow + dealOrder((s - v.hakem + n) % n, w.idx, n) * T.dealStep) * f;
             dur = 340 * f;
             opt.arc = 0.5;
           }
@@ -403,12 +427,15 @@ export class CardField {
     }
 
     // 3. Whatever is left forms the deck.
+    const place = `${home.x},${home.z}`;
+    const carried = this.last.home !== '' && this.last.home !== place;
     [...free]
       .sort((a, b) => (a.loc === 'deck' ? 0 : 1) - (b.loc === 'deck' ? 0 : 1) || a.idx - b.idx)
       .forEach((b, i) => {
         const moved = b.loc !== 'deck';
-        b.mesh.visible = true;
-        const pose = this.deckPose(l, i, dealer);
+        // Three players leave the two of clubs out. It is the last one here, and not on the table.
+        b.mesh.visible = n !== 3 || i > 0;
+        const pose = this.deckPose(i, home);
         b.loc = 'deck';
         b.idx = i;
         if (jump) {
@@ -416,22 +443,24 @@ export class CardField {
           this.put(b, pose);
         } else if (moved) this.fly(b, pose, 400 * f, { soft: true, arc: 0.3, onEnd: () => this.setFace(b, null) });
         else if (relaid) this.put(b, pose);
+        else if (carried && !newHand && !starting) this.fly(b, pose, 420 * f, { soft: true });
       });
 
-    this.last = { match: v.matchId, hand: v.handNo, phase: v.phase, rev: v.rev, reset: resetKey, layout: l };
+    this.last = { match: v.matchId, hand: v.handNo, phase: v.phase, rev: v.rev, reset: resetKey, layout: l, home: place };
     wake(400);
   }
 
   /** Sweeps all cards into the deck and, for a new hand, riffles it. */
-  private gather(l: Layout, dealer: number | null, f: number, shuffle: boolean): void {
+  private gather(at: { x: number; z: number }, f: number, shuffle: boolean): void {
     const order = this.bodies.slice().sort((a, b) => a.loc.localeCompare(b.loc) || a.idx - b.idx);
     order.forEach((b, i) => {
-      const home = this.deckPose(l, i, dealer);
+      const home = this.deckPose(i, at);
       const known = b.loc;
       b.loc = 'deck';
       b.idx = i;
       b.face = null;
       b.mesh.castShadow = true;
+      b.mesh.visible = true;
       this.fly(b, home, 380 * f, { at: i * 2 * f, soft: true, arc: known === 'deck' ? 0 : 0.5, fresh: true, onEnd: () => !b.face && this.setFace(b, null) });
       if (!shuffle || f < 0.2) return;
       // Split into two packets, lean them together, let the edges interleave, square up.
@@ -440,7 +469,7 @@ export class CardField {
       const packet: Pose = { p: home.p.clone().add(new Vector3(side * 0.56, 0.22 + (i % 26) * 0.004 - (left ? 0 : 26 * CARD_T * 0.92), 0)), q: new Quaternion().setFromAxisAngle(Z, side * -0.16).multiply(home.q), s: home.s };
       this.fly(b, packet, 190 * f, { at: 500 * f, soft: true });
       const slot = (i % 26) * 2 + (left ? 0 : 1);
-      const woven = this.deckPose(l, slot, dealer);
+      const woven = this.deckPose(slot, at);
       const half: Pose = { p: woven.p.clone().add(new Vector3(side * 0.2, 0.05, 0)), q: woven.q, s: woven.s };
       this.fly(b, half, 90 * f, { at: (720 + slot * 8) * f, soft: true });
       this.fly(b, woven, 130 * f, { at: 1230 * f, soft: true });
@@ -462,14 +491,13 @@ export class CardField {
         m.color.copy(NORMAL);
         m.emissiveIntensity = 0.2;
       } else {
-        pose = this.deckPose(l, i, null);
-        pose.p.x -= 0.95;
-        pose.p.z -= 0.65;
+        pose = this.deckPose(i, { x: -0.95, z: -0.65 });
         if (b.face) this.setFace(b, null);
       }
       b.loc = open >= 0 ? 'show' : 'deck';
       b.idx = i;
       b.mesh.castShadow = true;
+      b.mesh.visible = true;
       if (animate && this.last.phase !== '') this.fly(b, pose, 500, { soft: true, fresh: true, at: i * 4 });
       else if (this.last.layout !== l) this.put(b, pose);
     });

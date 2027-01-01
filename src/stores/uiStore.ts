@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Key, Params } from '@/i18n';
 import type { ThemeId } from './settingsStore';
 
-export type Screen = 'howto' | 'menu' | 'solo' | 'create' | 'join' | 'stats' | 'customize' | 'settings' | 'lobby' | 'game';
+export type Screen = 'howto' | 'menu' | 'solo' | 'create' | 'join' | 'daily' | 'stats' | 'customize' | 'settings' | 'lobby' | 'game';
 
 export type Overlay = 'none' | 'settings' | 'lastTrick' | 'react' | 'menu' | 'restart' | 'install';
 

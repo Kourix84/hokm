@@ -1,8 +1,8 @@
 import type { Thinker } from '@/ai/client';
-import { heuristicCard, pickTrump } from '@/ai';
+import { heuristicCard, pickDiscards, pickTrump, shouldKeep, type AiRequest } from '@/ai';
 import {
-  beginHand, chooseTrump, collectTrick, createMatch, playCard, startPlay, viewFor,
-  type Card, type Difficulty, type GameEvent, type GameState, type Rng, type RuleError, type Seat, type StepResult, type Suit, type Target,
+  beginHand, chooseTrump, collectTrick, createMatch, discardCards, discardCount, draftCard, playCard, startPlay, viewFor,
+  type Card, type Difficulty, type GameEvent, type GameState, type HouseRules, type Players, type Rng, type RuleError, type Seat, type StepResult, type Suit, type Target,
 } from '@/game';
 import { PACE_FACTOR, T, type Pace } from './timing';
 
@@ -13,6 +13,8 @@ export interface TurnTimer {
 }
 
 export interface DriverOptions {
+  players?: Players;
+  rules?: HouseRules;
   target: Target;
   difficulty: Difficulty;
   pace: Pace;
@@ -44,7 +46,7 @@ export class MatchDriver {
     if (opts.resume) {
       this.state = opts.resume;
     } else {
-      const first = createMatch(opts.target, opts.rng);
+      const first = createMatch(opts.target, opts.rng, undefined, { ...(opts.players ? { players: opts.players } : {}), ...(opts.rules ? { rules: opts.rules } : {}) });
       this.state = first.state;
       queueMicrotask(() => !this.stopped && opts.onUpdate(first.events));
     }
@@ -62,6 +64,14 @@ export class MatchDriver {
 
   callTrump(seat: Seat, suit: Suit): RuleError | null {
     return this.apply(chooseTrump(this.state, seat, suit));
+  }
+
+  discard(seat: Seat, cards: readonly Card[]): RuleError | null {
+    return this.apply(discardCards(this.state, seat, cards));
+  }
+
+  draft(seat: Seat, keep: boolean): RuleError | null {
+    return this.apply(draftCard(this.state, seat, keep));
   }
 
   /** Re-evaluates who is in control; call after a seat changes hands. */
@@ -150,6 +160,8 @@ export class MatchDriver {
       case 'handEnd':
         return next(state.handResult?.kind === 'normal' ? T.handHold : T.specialHold);
       case 'chooseTrump':
+      case 'discard':
+      case 'draft':
       case 'playing':
         return this.awaitDecision(f);
       case 'matchEnd':
@@ -160,19 +172,24 @@ export class MatchDriver {
   private awaitDecision(f: number): void {
     const { state, opts } = this;
     const seat = state.turn;
-    const trump = state.phase === 'chooseTrump';
+    const kind: AiRequest['kind'] = state.phase === 'chooseTrump' ? 'trump' : state.phase === 'discard' || state.phase === 'draft' ? state.phase : 'card';
+    const trump = kind === 'trump';
     // Nobody can act before the first five cards have landed.
     const lead = trump ? (T.shuffle + T.dealFirst) * f : 0;
 
     if (opts.isAuto(seat)) {
       const ticket = this.ticket;
-      const delay = lead + (T.thinkMin + Math.random() * (T.thinkMax - T.thinkMin)) * f;
+      const pause = T.thinkMin + Math.random() * (T.thinkMax - T.thinkMin);
+      // Drawing goes back and forth some twenty times, so nobody ponders over it.
+      const delay = lead + (kind === 'draft' ? T.draftThink : pause) * f;
       const started = Date.now();
-      void opts.think({ kind: trump ? 'trump' : 'card', view: viewFor(state, seat), difficulty: opts.difficulty }).then((a) => {
+      void opts.think({ kind, view: viewFor(state, seat), difficulty: opts.difficulty }).then((a) => {
         if (ticket !== this.ticket) return;
         this.after(Math.max(0, delay - (Date.now() - started)), () => {
           if (ticket !== this.ticket) return;
           if (a.kind === 'trump') this.callTrump(seat, a.suit);
+          else if (a.kind === 'discard') this.discard(seat, a.cards);
+          else if (a.kind === 'draft') this.draft(seat, a.keep);
           else this.play(seat, a.card);
         });
       });
@@ -195,6 +212,8 @@ export class MatchDriver {
   private actFor(seat: Seat): void {
     const view = viewFor(this.state, seat);
     if (this.state.phase === 'chooseTrump') this.callTrump(seat, pickTrump(view.hand));
+    else if (this.state.phase === 'discard') this.discard(seat, pickDiscards(view.hand, view.trump, discardCount(view, seat)));
+    else if (this.state.phase === 'draft') this.draft(seat, shouldKeep(view, true, Math.random));
     else if (this.state.phase === 'playing') this.play(seat, heuristicCard(view, false));
   }
 }

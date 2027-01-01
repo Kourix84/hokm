@@ -21,4 +21,5 @@ export const T = {
   specialHold: 4200,
   thinkMin: 500,
   thinkMax: 1500,
+  draftThink: 650,
 } as const;

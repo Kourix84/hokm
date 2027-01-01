@@ -15,7 +15,7 @@ export default defineConfig({
       manifest: false,
       includeAssets: ['icons/*', 'manifest.webmanifest'],
       workbox: {
-        globPatterns: ['**/*.{js,css,html,woff2,png,svg,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,woff2,png,svg,webmanifest,mp3,ogg,m4a,wav}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: '/index.html',
         cleanupOutdatedCaches: true,

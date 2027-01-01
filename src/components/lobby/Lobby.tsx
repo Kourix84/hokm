@@ -1,7 +1,7 @@
 import { ArrowLeftRight, Check, Copy, Link2, LogOut, Pencil, Share2, Shuffle, SlidersHorizontal, SmilePlus, UserMinus, UserPlus, Users } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Seat } from '@/game';
+import { sideOf, spotOf, type Players as Count, type Seat } from '@/game';
 import { useT } from '@/i18n';
 import type { HumanCount, RoomSnapshot } from '@/multiplayer/protocol';
 import { room } from '@/session/controller';
@@ -11,8 +11,10 @@ import { useUi } from '@/stores/uiStore';
 import { lobbyLayout, lobbyShift } from '@/table/layout';
 import { useLayout } from '@/table/useLayout';
 import { shareText } from '../game/Results';
+import { SIDES } from '../game/GameScreen';
 import { Bubbles, medalAt } from '../game/Seats';
-import { useOptions } from '../menus/Setup';
+import { Throws } from '../game/Throws';
+import { GameKind, HouseRulesPicker, useOptions } from '../menus/Setup';
 import { Avatar, Btn, Choice, copyText, IconBtn, Toggle } from '../ui';
 
 const TABS = [['players', Users], ['invite', UserPlus], ['rules', SlidersHorizontal]] as const;
@@ -46,14 +48,16 @@ export function Lobby({ flat }: { flat: boolean }) {
   return (
     <div className="layer">
       {seats.map((s) => {
-        const m = medalAt(l, (s.seat - you + 4) % 4, shift);
+        const m = medalAt(l, spotOf(s.seat, you, cfg.players), shift);
+        const side = sideOf(s.seat, you, cfg.players);
         return (
-          <div key={s.seat} className={`plate ${s.seat % 2 === you % 2 ? 'us' : 'them'}`} style={{ left: m.x, top: m.y + m.r + 4 }}>
-            <div className="name"><i className={`team t${s.seat % 2 === you % 2 ? 0 : 1}`} /><span>{s.kind === 'open' ? t('emptySeat') : <bdi>{nameOf(s)}</bdi>}</span></div>
+          <div key={s.seat} className={`plate ${SIDES[side]}`} style={{ left: m.x, top: m.y + m.r + 4 }}>
+            <div className="name"><i className={`team t${side}`} /><span>{s.kind === 'open' ? t('emptySeat') : <bdi>{nameOf(s)}</bdi>}</span></div>
           </div>
         );
       })}
       <Bubbles l={l} flat={flat} shift={shift} />
+      <Throws l={l} shift={shift} />
       <aside className="lobby">
         <div className="panel">
           <header>
@@ -99,6 +103,7 @@ function SwapRequest({ snap, host, you }: { snap: RoomSnapshot; host: boolean; y
   const { swap, seats } = snap;
   if (!swap) return null;
   const target = seats[swap.to];
+  if (!target) return null;
   if (target.kind === 'human' ? swap.to === you : host) {
     return (
       <div className="ask" role="alert">
@@ -151,6 +156,15 @@ function Players({ snap, host, you }: { snap: RoomSnapshot; host: boolean; you: 
     );
   };
 
+  // Nobody has a partner at the smaller tables, so there is nothing to arrange.
+  if (config.players !== 4) {
+    return (
+      <section className="team-list">
+        <h3 className="teamhead">{t(config.players === 2 ? 'aloneTwo' : 'alone')}</h3>
+        {seats.map(row)}
+      </section>
+    );
+  }
   return (
     <>
       {([0, 1] as const).map((team) => (
@@ -201,13 +215,17 @@ function HostRules({ snap, humans }: { snap: RoomSnapshot; humans: number }) {
   const { t } = useT();
   const o = useOptions();
   const cfg = snap.config;
+  const small = cfg.players < 4;
+  const table = (n: HumanCount, only: boolean) => void room.setTable(only ? (n as Count) : 4, n);
   return (
     <>
-      <Choice<HumanCount> label={t('humanPlayers')} value={cfg.humans} onChange={(v) => void room.setHumans(v)} options={([2, 3, 4] as const).map((v) => ({ value: v, label: t(`players${v}`), disabled: v < humans }))} />
-      {cfg.humans < 4 && <Choice label={t('difficulty')} value={cfg.difficulty} options={o.difficulty} onChange={(difficulty) => room.configure({ difficulty })} />}
+      <Choice<HumanCount> label={t('humanPlayers')} value={cfg.humans} onChange={(v) => table(v, small)} options={([2, 3, 4] as const).map((v) => ({ value: v, label: t(`players${v}`), disabled: v < humans }))} />
+      {cfg.humans < 4 && <GameKind humans={cfg.humans} small={small} onChange={(only) => table(cfg.humans, only)} />}
+      {cfg.humans < cfg.players && <Choice label={t('difficulty')} value={cfg.difficulty} options={o.difficulty} onChange={(difficulty) => room.configure({ difficulty })} />}
       <Choice label={t('matchLength')} value={cfg.target} options={o.target} onChange={(target) => room.configure({ target })} />
       <Choice label={t('turnTimer')} value={cfg.turnSeconds} options={o.timer} onChange={(turnSeconds) => room.configure({ turnSeconds })} />
       <Choice label={t('aiSpeed')} value={cfg.pace} options={o.pace.slice(0, 3)} onChange={(pace) => room.configure({ pace })} />
+      <HouseRulesPicker value={cfg.rules} onChange={(rules) => room.configure({ rules })} />
       <Toggle label={t('allowReactions')} value={cfg.reactions} onChange={(reactions) => room.configure({ reactions })} />
       <p className="note">{t('hostNote')}</p>
     </>
@@ -216,13 +234,17 @@ function HostRules({ snap, humans }: { snap: RoomSnapshot; humans: number }) {
 
 function Rules({ snap }: { snap: RoomSnapshot }) {
   const { t } = useT();
-  const { humans, difficulty, target, turnSeconds, pace, reactions } = snap.config;
+  const { players, rules, humans, difficulty, target, turnSeconds, pace, reactions } = snap.config;
   const lines: [string, string][] = [
     [t('humanPlayers'), t(`players${humans}`)],
-    ...(humans < 4 ? [[t('difficulty'), t(difficulty)] as [string, string]] : []),
+    [t('gameKind'), t(players === 4 ? 'table4' : players === 3 ? 'table3' : 'table2')],
+    ...(humans < players ? [[t('difficulty'), t(difficulty)] as [string, string]] : []),
     [t('matchLength'), t('firstTo', { n: target })],
     [t('turnTimer'), turnSeconds ? t('seconds', { n: turnSeconds }) : t('unlimited')],
     [t('aiSpeed'), t(pace)],
+    [t('r_first'), t(`r_${rules.firstHakem}`)],
+    [t('r_koti'), t(`r_koti${rules.hakemKoti}`)],
+    [t('r_crown'), t(`r_${rules.crown}`)],
     [t('reactions'), t(reactions ? 'on' : 'off')],
   ];
   return (

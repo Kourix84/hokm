@@ -1,9 +1,11 @@
 import { haptic, sound } from '@/audio/engine';
-import { teamOf, type GameEvent, type PlayerView } from '@/game';
+import { speak } from '@/audio/voice';
+import { handSize, teamOf, type Team, type GameEvent, type PlayerView } from '@/game';
 import { cardLabel, seatName, tNow, type Key } from '@/i18n';
 import { useGame } from '@/stores/gameStore';
 import { effectiveAnim, useSettings } from '@/stores/settingsStore';
 import { recordHand, recordMatch, useStats } from '@/stores/statisticsStore';
+import type { ThrowId } from './players';
 import { PACE_FACTOR, T } from './timing';
 
 /**
@@ -42,7 +44,7 @@ export function playEvents(events: readonly GameEvent[], v: PlayerView): void {
 
   const f = speed();
   const lang = useSettings.getState().lang;
-  const team = teamOf(v.you);
+  const team = teamOf(v.you, v.players);
   for (const e of fresh) {
     switch (e.type) {
       case 'HAKEM_SELECTED': {
@@ -60,7 +62,15 @@ export function playEvents(events: readonly GameEvent[], v: PlayerView): void {
         sound('trump');
         haptic(20);
         announce(tNow('trumpIs', { suit: tNow(e.suit) }));
-        if (f > 0.2) for (let i = 0; i < 47; i += 2) sound('deal', (T.trumpShow + i * T.dealStep) * f);
+        // With two players nobody deals now: cards are drawn one by one.
+        if (f > 0.2 && v.players > 2) for (let i = 0; i < (handSize(v.players) - 5) * v.players + 10; i += 2) sound('deal', (T.trumpShow + i * T.dealStep) * f);
+        break;
+      case 'CARDS_DISCARDED':
+        for (let i = 0; i < 3; i++) sound('deal', i * 70 * f);
+        break;
+      case 'DRAFTED':
+        sound('deal');
+        sound('flip', 130 * f);
         break;
       case 'CARD_PLAYED':
         sound('throw');
@@ -69,6 +79,8 @@ export function playEvents(events: readonly GameEvent[], v: PlayerView): void {
         if (e.seat !== v.you) announce(`${nameOf(e.seat)}: ${cardLabel(lang, e.card)}`);
         break;
       case 'TURN_CHANGED':
+        // Drawing alternates every second, so only the start of it is announced.
+        if (v.phase === 'draft' && v.stock < 41) break;
         if (e.seat === v.you) {
           sound('yourTurn', 150);
           haptic(12);
@@ -88,8 +100,8 @@ export function playEvents(events: readonly GameEvent[], v: PlayerView): void {
           sound(kind === 'kot' ? 'kot' : 'hakemKoti');
           haptic([30, 40, 30, 40, 80]);
         }
-        announce(kind === 'normal' ? tNow(winner === team ? 'handWon' : 'handLost') : tNow(kind));
-        track((s) => recordHand(s, v, e.result));
+        announce(kind === 'normal' ? winLine(v, winner, team) : tNow(kind));
+        if (!useGame.getState().daily) track((s) => recordHand(s, v, e.result));
         break;
       }
       case 'MATCH_COMPLETED': {
@@ -104,7 +116,7 @@ export function playEvents(events: readonly GameEvent[], v: PlayerView): void {
           announce(tNow(won ? 'victory' : 'defeat'));
         }, wait);
         const g = useGame.getState();
-        track((s) => recordMatch(s, v, g.seats, { online: g.mode !== 'solo', room: g.room?.code ?? 'solo', ms: g.elapsedMs }));
+        if (!g.daily) track((s) => recordMatch(s, v, g.seats, { online: g.mode !== 'solo', room: g.room?.code ?? 'solo', ms: g.elapsedMs }));
         break;
       }
     }
@@ -125,18 +137,40 @@ export function showReaction(seat: number, id: ReturnType<typeof useGame.getStat
   const key = ++reactionKey;
   sound('reaction');
   useGame.setState((s) => ({ reactions: [...s.reactions.filter((r) => r.seat !== seat), { key, seat: seat as 0 | 1 | 2 | 3, id }] }));
-  if (id[0] === 'm') announce(`${nameOf(seat)}: ${tNow(id as Key)}`);
+  if (id[0] === 'v') speak(id as `v${number}`, seat);
+  if (id[0] !== 'e') announce(`${nameOf(seat)}: ${tNow(id as Key)}`);
   setTimeout(() => useGame.setState((s) => ({ reactions: s.reactions.filter((r) => r.key !== key) })), 2600);
 }
 
+const LANDING = { tomato: 'splat', slipper: 'slap', tea: 'clink', flower: 'blossom' } as const;
+/** How long something flies, and how long it is seen after landing. */
+export const FLIGHT = 620;
+
+export function showThrow(from: number, to: number, item: ThrowId): void {
+  if (!useSettings.getState().reactions) return;
+  const key = ++reactionKey;
+  const still = effectiveAnim() !== 'full';
+  if (!still) sound('toss');
+  sound(LANDING[item], still ? 0 : FLIGHT);
+  const me = useGame.getState().view?.you;
+  if (to === me) setTimeout(() => haptic(item === 'tea' || item === 'flower' ? 15 : [40, 30, 40]), FLIGHT);
+  announce(tNow(`threw_${item}`, { a: nameOf(from), b: nameOf(to) }));
+  useGame.setState((s) => ({ throws: [...s.throws.slice(-5), { key, from: from as 0, to: to as 0, item }] }));
+  setTimeout(() => useGame.setState((s) => ({ throws: s.throws.filter((t) => t.key !== key) })), FLIGHT + 2200);
+}
+
+/** Who won the hand, in words: a team at a table of four, otherwise a person. */
+export const winLine = (v: PlayerView, winner: Team, mine: Team): string =>
+  v.players === 4 ? tNow(winner === mine ? 'handWon' : 'handLost') : winner === mine ? tNow('handWonAlone') : tNow('handLostTo', { name: nameOf(winner) });
+
 /** Consecutive tricks by the team that took the last one. */
-export function trickRun(v: PlayerView): { team: 0 | 1; n: number } | null {
+export function trickRun(v: PlayerView): { team: Team; n: number } | null {
   const last = v.history.at(-1);
   if (!last) return null;
-  const team = teamOf(last.winner);
+  const team = teamOf(last.winner, v.players);
   let n = 0;
-  for (let i = v.history.length - 1; i >= 0 && teamOf(v.history[i]!.winner) === team; i--) n++;
+  for (let i = v.history.length - 1; i >= 0 && teamOf(v.history[i]!.winner, v.players) === team; i--) n++;
   return { team, n };
 }
 
-export const isDecider = (v: PlayerView): boolean => v.tricks[0] === 6 && v.tricks[1] === 6 && v.phase !== 'handEnd' && v.phase !== 'matchEnd';
+export const isDecider = (v: PlayerView): boolean => v.players !== 3 && v.tricks[0] === 6 && v.tricks[1] === 6 && v.phase !== 'handEnd' && v.phase !== 'matchEnd';

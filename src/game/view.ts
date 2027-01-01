@@ -1,5 +1,5 @@
 import { legalCards } from './rules';
-import type { Card, CompletedTrick, GameState, HandResult, MatchTally, Phase, Play, Seat, Suit, Target, Team, Trick } from './types';
+import type { Card, CompletedTrick, GameState, HandResult, HouseRules, MatchTally, PerTeam, Phase, Play, Players, Seat, Suit, Target, Team, Trick } from './types';
 
 /**
  * Everything one seat is allowed to know. This is the only game data that leaves
@@ -9,6 +9,8 @@ export interface PlayerView {
   matchId: string;
   rev: number;
   you: Seat;
+  players: Players;
+  rules: HouseRules;
   phase: Phase;
   target: Target;
   handNo: number;
@@ -19,11 +21,18 @@ export interface PlayerView {
   hand: Card[];
   counts: [number, number, number, number];
   legal: Card[];
+  /** Two players: the card from the stock you are deciding about. Only ever your own. */
+  offer: Card | null;
+  /** Two players: what you threw away yourself. */
+  gone: Card[];
+  /** Two players: cards thrown away by everybody, and cards left to draw. */
+  discards: number;
+  stock: number;
   trick: Trick;
   history: CompletedTrick[];
-  tricks: [number, number];
+  tricks: PerTeam;
   tricksBySeat: [number, number, number, number];
-  score: [number, number];
+  score: PerTeam;
   draw: Play[];
   handResult: HandResult | null;
   winner: Team | null;
@@ -35,6 +44,8 @@ export function viewFor(s: GameState, you: Seat): PlayerView {
     matchId: s.matchId,
     rev: s.rev,
     you,
+    players: s.players,
+    rules: s.rules,
     phase: s.phase,
     target: s.target,
     handNo: s.handNo,
@@ -45,6 +56,10 @@ export function viewFor(s: GameState, you: Seat): PlayerView {
     hand: s.hands[you].slice(),
     counts: s.hands.map((h) => h.length) as PlayerView['counts'],
     legal: s.phase === 'playing' && s.turn === you ? legalCards(s.hands[you], s.trick) : [],
+    offer: s.turn === you ? s.offer : null,
+    gone: s.gone[you].slice(),
+    discards: s.gone.reduce((n, g) => n + g.length, 0),
+    stock: s.deck.length + (s.offer ? 1 : 0),
     trick: s.trick,
     history: s.history,
     tricks: s.tricks,

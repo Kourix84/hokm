@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, ShaderMaterial, type Group, type InstancedMesh, type Mesh, Object3D } from 'three';
-import { SUITS, teamOf, type Suit } from '@/game';
+import { SUITS, sideOf, teamsOf, type Players, type Suit } from '@/game';
 import { isDecider } from '@/session/effects';
 import { useGame } from '@/stores/gameStore';
 import { effectiveAnim } from '@/stores/settingsStore';
@@ -73,22 +73,23 @@ export function Table({ l, theme, budget }: { l: Layout; theme: TableTheme; budg
 
 const dummy = new Object3D();
 
-/** Seven stones per team; one more lights up with every trick won. */
+/** Seven stones per side; one more lights up with every trick won. */
 function Stones({ l, theme }: { l: Layout; theme: TableTheme }) {
   const tricks = useGame((s) => s.view?.tricks);
   const you = useGame((s) => s.view?.you ?? 0);
-  const mine = tricks?.[teamOf(you)] ?? 0;
-  const theirs = tricks?.[teamOf(you) === 0 ? 1 : 0] ?? 0;
+  const n = useGame((s) => (s.view?.players ?? s.room?.config.players ?? 4) as Players);
   return (
     <>
-      <StoneRow l={l} ours count={mine} theme={theme} />
-      <StoneRow l={l} ours={false} count={theirs} theme={theme} />
+      {teamsOf(n).map((team) => {
+        const side = sideOf(team, you, n);
+        return <StoneRow key={`${n}-${side}`} l={l} side={side} n={n} count={Math.min(7, tricks?.[team] ?? 0)} theme={theme} />;
+      })}
     </>
   );
 }
 
-function StoneRow({ l, ours, count, theme }: { l: Layout; ours: boolean; count: number; theme: TableTheme }) {
-  const spots = useMemo(() => stoneSpots(l, ours), [l, ours]);
+function StoneRow({ l, side, n, count, theme }: { l: Layout; side: number; n: Players; count: number; theme: TableTheme }) {
+  const spots = useMemo(() => stoneSpots(l, side, n), [l, side, n]);
   const sockets = useRef<InstancedMesh>(null);
   const wells = useRef<InstancedMesh>(null);
   const lit = useRef<Group>(null);

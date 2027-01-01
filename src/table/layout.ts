@@ -1,4 +1,5 @@
 import { PerspectiveCamera, Vector3 } from 'three';
+import type { Players } from '@/game';
 import type { Badge } from './badge';
 
 /**
@@ -249,16 +250,22 @@ export const deckSpot = (l: Layout, rel: number): { x: number; z: number } => {
   const [dx, dz] = DIR[rel]!;
   return { x: dx * l.a * (l.portrait ? 0.68 : 0.55) - dz * 1.35, z: dz * l.b * 0.52 + dx * l.b * (l.portrait ? 0.34 : 0.66) };
 };
-/** Collected tricks: ours bottom right, theirs top left. */
-export const pileSpot = (l: Layout, ours: boolean): { x: number; z: number } => {
-  const s = ours ? 1 : -1;
-  return { x: s * l.a * 0.7, z: s * l.b * 0.66 };
+/** Collected tricks: ours bottom right, theirs top left. Three players each have the corner to their right. */
+const corner = (side: number, n: Players): [number, number] => (side === 0 ? [1, 1] : n === 3 && side === 1 ? [1, -1] : [-1, -1]);
+export const pileSpot = (l: Layout, side: number, n: Players): { x: number; z: number } => {
+  const [sx, sz] = corner(side, n);
+  return { x: sx * l.a * 0.7, z: sz * l.b * 0.66 };
 };
-/** Turquoise stones set into the rail beside each team's pile. */
-export const stoneSpots = (l: Layout, ours: boolean): { x: number; z: number }[] =>
+/** Two players: the stock, the card on offer, and what has been thrown away. */
+export const STOCK = { x: -0.85, z: -0.3 };
+export const offerSpot = (l: Layout, mine: boolean): { x: number; z: number; scale: number } => ({ x: mine && l.portrait ? 0.95 : 0.8, z: -0.3, scale: !mine ? 0.95 : l.portrait ? 1.95 : 1.45 });
+export const goneSpot = (l: Layout): { x: number; z: number } => ({ x: -l.a * 0.74, z: -0.1 });
+/** Turquoise stones set into the rail beside each side's pile. */
+export const stoneSpots = (l: Layout, side: number, n: Players): { x: number; z: number }[] =>
   Array.from({ length: 7 }, (_, i) => {
     const mid = l.portrait ? Math.PI * 0.2 : Math.PI * 0.27;
-    const t = (ours ? 0 : Math.PI) + mid + (i - 3) * (l.portrait ? 0.075 : 0.085) * -1;
+    const [sx, sz] = corner(side, n);
+    const t = (sx === sz ? (sx > 0 ? mid : Math.PI + mid) : -mid) + (i - 3) * (l.portrait ? 0.075 : 0.085) * -1;
     const [x, z] = rim(l.a, l.b, t, RAIL * 0.5);
     return { x, z };
   });

@@ -50,9 +50,20 @@ installation and offline mode there.
 3. Friends open the link, type a name and press **Ready**.
 4. Press **Start Game**.
 
-**The host must keep the game open.** The match runs in the host's browser tab, so
-closing it ends the room for everyone. On a phone, switching to another app for
-long can have the same effect. A computer makes the most reliable host.
+Two friends can play with two computers or choose real two-player Hokm. Three friends
+can play with one computer or everybody for themselves.
+
+**If the host goes, the room stays.** The match runs in the host's browser tab.
+
+- Reloading that page brings the room back with the same code, cards and score. A
+  host who closed the page finds **Back to Your Room** in the menu for six hours.
+- A host who leaves can pass the room on. The next friend's browser takes over and the
+  hand goes on.
+- When a host disappears without a word, friends are offered to carry on after about
+  12 seconds, and the room moves by itself after about 45. Only the score is known to
+  them, so the unfinished hand is dealt again. The former host can come back as a guest.
+
+Somebody has to be there: if everybody closes the page, the room waits for its host.
 
 A guest who refreshes or loses the connection returns to the same seat. After 30
 seconds the computer plays for them until they are back.
@@ -81,6 +92,8 @@ What this does not protect against:
 
 - **A dishonest host.** All the cards are in the host's browser, and someone with
   technical skill could look at them or change the deal. Play with people you trust.
+- **A curious successor.** Whoever takes the room over from a leaving host receives the
+  hand in progress, all cards included, because their browser has to run it from there.
 - **A public server outage.** PeerServer and the brokers are free services without a
   guarantee. Rooms work while at least one of them does. Solo is not affected.
 
@@ -117,11 +130,14 @@ takes every tap there, so the game moves its own buttons out of the way
 | Texts | `src/i18n/en.ts`, `src/i18n/fa.ts` |
 | Music and sounds | `src/audio/music.ts`, `src/audio/engine.ts` |
 | Speed of play | `src/session/timing.ts` |
+| Spoken lines | Put recordings into `src/voices`, see the README there |
+| Things to throw | `src/components/game/Throws.tsx`, `src/session/players.ts` |
 | Computer names | `src/session/players.ts` |
 | App icon | `scripts/make-icons.mjs` |
 
 Cards, avatars, textures and sounds are drawn or synthesised by the code, so there are
-no image or audio files to license. The fonts come from Fontsource under the SIL Open
+no image or audio files to license. Spoken lines use the Persian voice of the device if it
+has one, and a hummed melody if not, until you add recordings. The fonts come from Fontsource under the SIL Open
 Font License.
 
 ## How the code is arranged
@@ -142,3 +158,19 @@ Font License.
 Seven tricks win a hand and score one point. A 7 to 0 win (Kot) scores two, and three
 if the losing side held the Hakem (Hakem Koti). The winners keep the Hakem, otherwise
 it passes to the player on the right. Play moves counterclockwise.
+
+**Three players.** Everybody for themselves, 17 cards each, without the two of clubs.
+Most tricks win the hand, which ends when nobody can catch the leader. If two tie at the
+top, the third player wins it.
+
+**Two players.** Five cards each. The Hakem names trump and throws away three, the other
+player two. Then they draw in turns: keep the card and throw the next one away, or pass it
+and take the next one, until both hold 13.
+
+These follow [Pagat](https://www.pagat.com/whist/hokm.html). **House rules** change how the
+first Hakem is found, whether Hakem Koti counts two or three points, and whether the crown
+moves on when the Hakem wins.
+
+**The daily hand** is dealt from the date in your local time, so no server is involved. The
+computer players answer the same cards in the same way for everybody. The result is kept in
+the browser only.

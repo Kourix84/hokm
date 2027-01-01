@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { move, playOut, scores, startSolo, untilTurn, visit } from './helpers';
 
 test('first visit: straight to the menu, profile, then a whole Solo match to the results', async ({ browser }) => {
@@ -120,4 +120,48 @@ test('hint and last trick', async ({ browser }) => {
     await expect(p.locator('.replay .c')).toHaveCount(4, { timeout: 500 });
   }).toPass({ timeout: 20_000 });
   await expect(p.getByText('Winner:')).toBeVisible();
+});
+
+for (const [players, label, cards] of [[2, 'Two', 13], [3, 'Three', 17]] as const) {
+  test(`a whole match for ${players} players`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const p = await visit(browser, { settings: { pace: 'instant', target: 3, confirm: false } });
+    await p.locator('.menu-play .primary').click();
+    await p.locator('.choice', { hasText: label }).click();
+    await p.locator('.sheet-foot .primary').click();
+    await expect(p.locator('.score')).toHaveCount(players);
+    await expect(async () => {
+      if ((await p.locator('.hand button').count()) !== cards) await move(p);
+      await expect(p.locator('.hand button')).toHaveCount(cards, { timeout: 50 });
+    }).toPass({ timeout: 30_000, intervals: [50] });
+    await playOut([p], 90_000);
+    await expect(p.locator('.verdict .side')).toHaveCount(players);
+  });
+}
+
+test('the daily hand: same cards for everybody, one try, continued after a reload', async ({ browser }) => {
+  const open = async () => {
+    const p = await visit(browser, { settings: { pace: 'instant', confirm: false } });
+    await p.getByRole('button', { name: 'Daily Hand' }).click();
+    await p.locator('.sheet-foot .primary').click();
+    await expect(p.locator('.suits')).toBeVisible({ timeout: 20_000 });
+    return p;
+  };
+  const cards = (p: Page) => p.locator('.hand button').evaluateAll((b) => b.map((x) => (x as HTMLElement).dataset.card).join());
+  const [a, b] = await Promise.all([open(), open()]);
+  const dealt = await cards(a);
+  expect(await cards(b)).toBe(dealt);
+  await a.reload();
+  await a.getByRole('button', { name: /Daily Hand.*carry on/ }).click();
+  await a.locator('.sheet-foot .primary').click();
+  await expect(a.locator('.suits')).toBeVisible({ timeout: 20_000 });
+  expect(await cards(a)).toBe(dealt);
+  await expect(async () => {
+    await move(a);
+    await expect(a.locator('.daily')).toBeVisible({ timeout: 50 });
+  }).toPass({ timeout: 60_000, intervals: [50] });
+  await a.getByRole('button', { name: 'Back' }).click();
+  await a.getByRole('button', { name: 'Daily Hand' }).click();
+  await expect(a.getByRole('button', { name: 'Share Result' })).toBeVisible();
+  await expect(a.getByRole('button', { name: 'Play it' })).toHaveCount(0);
 });

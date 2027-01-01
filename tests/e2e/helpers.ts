@@ -43,6 +43,12 @@ export const move = (page: Page): Promise<string> =>
     if (go) return go.click(), 'trump';
     const suit = document.querySelector<HTMLElement>('.suits button:not(:disabled)');
     if (suit) return suit.click(), 'suit';
+    // Two players: throw cards away, then keep or pass what the stock offers.
+    const away = document.querySelector<HTMLButtonElement>('.chooser button');
+    if (away && !away.disabled) return away.click(), 'discard';
+    if (away) return document.querySelector<HTMLElement>('.hand button[aria-pressed=false]')?.click(), 'pick';
+    const offer = document.querySelectorAll<HTMLElement>('.draft-go button:not(:disabled)');
+    if (offer.length) return offer[Math.random() < 0.5 ? 0 : 1]!.click(), 'draft';
     const card = document.querySelector<HTMLElement>('.hand button[aria-disabled=false]');
     if (card) return card.click(), 'card';
     return '';
@@ -69,3 +75,30 @@ export async function untilTurn(page: Page, cards = 13): Promise<void> {
 }
 
 export const scores = (page: Page) => page.locator('.score').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+
+/** Uses the real public PeerServer and real WebRTC between separate browser profiles. */
+export const quick = { quality: 'flat', confirm: false, target: 3 };
+
+export async function host(browser: Browser, humans: 2 | 3 | 4, more: Record<string, unknown> = {}, game?: string): Promise<{ page: Page; link: string }> {
+  const page = await visit(browser, { name: 'Hossein', settings: { ...quick, ...more } });
+  await page.getByRole('button', { name: 'Create Room' }).click();
+  await page.locator('.choice', { hasText: `${humans} players` }).first().click();
+  if (game) await page.locator('.choice', { hasText: game }).last().click();
+  await page.locator('.choice', { hasText: 'Fast' }).click();
+  await page.locator('.sheet-foot .primary').click();
+  await expect(page.getByTestId('code')).toBeVisible({ timeout: 25_000 });
+  return { page, link: (await page.getByTestId('link').textContent())! };
+}
+export async function join(browser: Browser, link: string, name: string, more: Record<string, unknown> = {}): Promise<Page> {
+  const page = await visit(browser, { url: link, name: null, settings: { ...quick, ...more } });
+  await expect(page.locator('.invited')).toBeVisible({ timeout: 25_000 });
+  await page.locator('input.text').fill(name);
+  await page.locator('.sheet-foot .primary').click();
+  await expect(page.locator('.lobby')).toBeVisible({ timeout: 15_000 });
+  return page;
+}
+export const ready = (p: Page) => p.locator('.lobby .sheet-foot .btn').last().click();
+export const start = async (h: Page) => {
+  await expect(h.getByRole('button', { name: 'Start Game' })).toBeEnabled();
+  await h.getByRole('button', { name: 'Start Game' }).click();
+};

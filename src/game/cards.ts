@@ -1,4 +1,4 @@
-import type { Card, Rank, Seat, Suit, Team } from './types';
+import type { Card, Players, Rank, Seat, Suit, Team } from './types';
 
 export const SUITS: readonly Suit[] = ['S', 'H', 'D', 'C'];
 export const RANKS: readonly Rank[] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
@@ -8,15 +8,31 @@ export const suitOf = (c: Card): Suit => c[0] as Suit;
 export const rankOf = (c: Card): Rank => Number(c.slice(1)) as Rank;
 export const makeCard = (s: Suit, r: Rank): Card => `${s}${r}`;
 
-export const nextSeat = (s: Seat): Seat => ((s + 1) % 4) as Seat;
-export const partnerOf = (s: Seat): Seat => ((s + 2) % 4) as Seat;
-export const teamOf = (s: Seat): Team => (s % 2) as Team;
-export const otherTeam = (t: Team): Team => (t === 0 ? 1 : 0);
-/** 0 = bottom (viewer), 1 = right, 2 = top (partner), 3 = left. */
-export const relativeSeat = (s: Seat, viewer: Seat): Seat => ((s - viewer + 4) % 4) as Seat;
+export const isPlayers = (x: unknown): x is Players => x === 2 || x === 3 || x === 4;
+export const seatsOf = (n: Players): readonly Seat[] => SEATS.slice(0, n);
+export const teamsOf = (n: Players): readonly Team[] => (n === 3 ? [0, 1, 2] : [0, 1]);
+export const nextSeat = (s: Seat, n: Players): Seat => ((s + 1) % n) as Seat;
+/** Only a table of four has partners. */
+export const partnerOf = (s: Seat, n: Players): Seat | null => (n === 4 ? (((s + 2) % 4) as Seat) : null);
+export const teamOf = (s: Seat, n: Players): Team => (n === 3 ? s : s % 2) as Team;
+/** Sides as one player sees them: 0 is their own, then the others in playing order. Takes a seat or, just as well, a team. */
+export const sideOf = (s: Seat | Team, viewer: Seat, n: Players): Team => ((s - viewer + n) % n % (n === 3 ? 3 : 2)) as Team;
 
-export function createDeck(): Card[] {
-  return SUITS.flatMap((s) => RANKS.map((r) => makeCard(s, r)));
+/** A place at the table as the viewer sees it: 0 = bottom (viewer), 1 = right, 2 = top, 3 = left. */
+export type Spot = 0 | 1 | 2 | 3;
+const SPOTS: Record<Players, readonly Spot[]> = { 2: [0, 2], 3: [0, 1, 3], 4: [0, 1, 2, 3] };
+export const spotsOf = (n: Players): readonly Spot[] => SPOTS[n];
+export const spotOf = (s: Seat, viewer: Seat, n: Players): Spot => SPOTS[n][(s - viewer + n) % n]!;
+/** The seat at a place, or null where nobody sits. */
+export const seatAt = (spot: Spot, viewer: Seat, n: Players): Seat | null => {
+  const i = SPOTS[n].indexOf(spot);
+  return i < 0 ? null : (((viewer + i) % n) as Seat);
+};
+
+/** Three players leave out the two of clubs, so everybody gets 17 cards. */
+export function createDeck(n: Players = 4): Card[] {
+  const all = SUITS.flatMap((s) => RANKS.map((r) => makeCard(s, r)));
+  return n === 3 ? all.filter((c) => c !== 'C2') : all;
 }
 
 const ALL = new Set<string>(createDeck());

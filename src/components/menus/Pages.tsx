@@ -56,6 +56,10 @@ export function HowTo() {
           </tbody></table>
         </section>
         {rule('h_rotate', 'h_rotate_t')}
+        {rule('h_house', 'h_house_t')}
+        {rule('h_three', 'h_three_t')}
+        {rule('h_two', 'h_two_t')}
+        {rule('h_daily', 'h_daily_t')}
         {rule('h_controls', 'h_controls_t')}
       </div>
     </Sheet>
@@ -168,6 +172,7 @@ export function Settings({ onClose, dim }: { onClose: () => void; dim?: boolean 
   const o = useOptions();
   const profile = useProfile();
   const mode = useGame((x) => x.mode);
+  const daily = useGame((x) => x.daily);
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('general');
   const close = () => {
     if (mode === 'host' || mode === 'guest') room.syncProfile();
@@ -202,12 +207,13 @@ export function Settings({ onClose, dim }: { onClose: () => void; dim?: boolean 
           </>}
           {tab === 'audio' && <>
             <Toggle label={t('muteAll')} value={s.muted} onChange={(muted) => set({ muted })} />
+            <Toggle label={t('voicesOn')} value={s.voices} onChange={(voices) => set({ voices })} />
             <Toggle label={t('music')} value={s.musicOn} onChange={(musicOn) => set({ musicOn })} />
             {([['master', 'master'], ['music', 'musicVol'], ['sfx', 'sfxVol'], ['ambient', 'ambientVol'], ['notify', 'notifyVol']] as const).map(([k, l]) => <Slider key={k} label={t(l)} value={s[k]} onChange={(v) => set({ [k]: v })} />)}
           </>}
           {tab === 'gameplay' && <>
             {(mode === null || mode === 'solo') && <>
-              <Choice label={t('difficulty')} value={s.difficulty} options={o.difficulty} onChange={(difficulty) => { set({ difficulty }); tuneSolo({ difficulty }); }} />
+              {!daily && <Choice label={t('difficulty')} value={s.difficulty} options={o.difficulty} onChange={(difficulty) => { set({ difficulty }); tuneSolo({ difficulty }); }} />}
               <Choice label={t('aiSpeed')} value={s.pace} options={o.pace} onChange={(pace) => { set({ pace }); tuneSolo({ pace }); }} />
             </>}
             <Toggle label={t('confirmCard')} info={t('confirmCardInfo')} value={s.confirm} onChange={(confirm) => set({ confirm })} />

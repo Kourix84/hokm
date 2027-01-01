@@ -2,14 +2,14 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useMemo } from 'react';
 import { backUrl, faceUrl } from '@/art/cardPainter';
 import { suitSvgPath } from '@/art/suits';
-import { lastTrick, relativeSeat, winningPlay, type Seat } from '@/game';
+import { lastTrick, seatAt, spotOf, spotsOf, winningPlay, type Players, type Seat } from '@/game';
 import { useT } from '@/i18n';
 import { speed } from '@/session/effects';
 import { T } from '@/session/timing';
 import { mySeat, useGame } from '@/stores/gameStore';
 import { useSettings } from '@/stores/settingsStore';
 import { useUi } from '@/stores/uiStore';
-import { fanSpot, lobbyLayout, lobbyShift, medalSpot, project, rim, trickSpot, type Layout } from '@/table/layout';
+import { fanSpot, goneSpot, lobbyLayout, lobbyShift, medalSpot, offerSpot, project, rim, STOCK, trickSpot, type Layout } from '@/table/layout';
 import { useLayout } from '@/table/useLayout';
 import { THEMES } from '@/three/theme';
 import { Avatar, useFaceStyle } from '../ui';
@@ -39,10 +39,12 @@ export function FlatTable() {
   const shift = lobby ? lobbyShift(base, rtl) : 0;
   const art = useMemo(() => ({ rail: outline(l, 0.62), edge: outline(l, 0.06), felt: outline(l, 0), line: outline(l, -0.35), c: project(l, 0, 0, 0) }), [l]);
 
+  const n = (seats.length || 4) as Players;
+  const rel = (s: Seat) => spotOf(s, you, n);
   const f = Math.max(speed(), 0.05);
   const best = view && view.trick.plays.length > 0 ? winningPlay(view.trick.plays, view.trump) : null;
   const taker = view ? (lastTrick(view)?.winner ?? null) : null;
-  const goal = taker === null ? { x: l.w / 2, y: 0 } : medalAt(l, relativeSeat(taker, you));
+  const goal = taker === null ? { x: l.w / 2, y: 0 } : medalAt(l, rel(taker));
   const at = (x: number, z: number, scale: number) => {
     const p = project(l, x, 0, z);
     const w = p.scale * scale;
@@ -62,8 +64,8 @@ export function FlatTable() {
           {view?.trump && <path d={suitSvgPath(view.trump)} fill={theme.line} transform={`translate(${art.c.x} ${art.c.y}) scale(${art.c.scale * 0.36})`} />}
         </svg>
         {view &&
-          ([1, 2, 3] as const).map((rel) => {
-            const count = view.counts[(you + rel) % 4]!;
+          spotsOf(n).slice(1).map((rel) => {
+            const count = view.counts[seatAt(rel, you, n)!];
             const spot = fanSpot(l, rel);
             return Array.from({ length: count }, (_, i) => {
               const k = (i - (count - 1) / 2) * 0.17;
@@ -73,19 +75,31 @@ export function FlatTable() {
           })}
         {view?.phase === 'hakemDraw' &&
           view.draw.map((d, i) => {
-            const rel = relativeSeat(d.seat, you);
-            const spot = fanSpot(l, rel);
+            const spot = fanSpot(l, rel(d.seat));
             const p = at(spot.x * 0.68, spot.z * 0.66, 0.9);
             const c = at(0, 0, 0.9);
             return (
               <motion.img key={d.card} src={faceUrl(d.card, face)} alt="" style={{ width: p.w }} initial={{ x: c.x, y: c.y, opacity: 0 }} animate={{ x: p.x + (i % 3) * 4, y: p.y, opacity: 1 }} transition={{ delay: ((i + 1) * T.drawStep * f) / 1000, duration: 0.25 * f }} />
             );
           })}
+        {view && view.discards > 0 && Array.from({ length: Math.min(6, view.discards) }, (_, i) => {
+          const g = goneSpot(l);
+          const p = at(g.x + i * 0.04, g.z + (i % 3) * 0.04, 0.6);
+          return <img key={`g${i}`} src={backUrl(back)} alt="" style={{ width: p.w, transform: `translate(${p.x}px, ${p.y}px) rotate(${i * 7 - 12}deg)` }} />;
+        })}
+        {view?.phase === 'draft' && view.stock > 1 && Array.from({ length: Math.min(5, Math.ceil(view.stock / 8)) }, (_, i) => {
+          const p = at(STOCK.x, STOCK.z, 0.95);
+          return <img key={`s${i}`} src={backUrl(back)} alt="" style={{ width: p.w, transform: `translate(${p.x + i}px, ${p.y - i * 2}px)` }} />;
+        })}
+        {view?.phase === 'draft' && view.stock > 0 && (() => {
+          const o = offerSpot(l, view.turn === you);
+          const p = at(o.x, o.z, o.scale);
+          return <motion.img key={`o${view.discards}`} src={view.offer ? faceUrl(view.offer, face) : backUrl(back)} alt="" style={{ width: p.w }} initial={{ x: p.x - p.w, y: p.y, opacity: 0 }} animate={{ x: p.x, y: p.y, opacity: 1 }} transition={{ duration: 0.25 * f }} />;
+        })()}
         <AnimatePresence>
           {view?.trick.plays.map((p) => {
-            const rel = relativeSeat(p.seat, you);
-            const t = trickSpot(l, rel);
-            const from = medalSpot(l, rel);
+            const t = trickSpot(l, rel(p.seat));
+            const from = medalSpot(l, rel(p.seat));
             const a = at(from.x, from.z, l.tableScale);
             const b = at(t.x, t.z, l.tableScale);
             return (
@@ -104,8 +118,8 @@ export function FlatTable() {
           })}
         </AnimatePresence>
         {seats.map((s) => {
-          const m = medalAt(l, relativeSeat(s.seat, you as Seat));
-          const lit = view && (view.phase === 'playing' || view.phase === 'chooseTrump') && view.turn === s.seat;
+          const m = medalAt(l, rel(s.seat));
+          const lit = view && ['playing', 'chooseTrump', 'discard', 'draft'].includes(view.phase) && view.turn === s.seat;
           return (
             <div key={s.seat} className={`medal2d ${lit ? 'turn' : ''}`} style={{ left: m.x, top: m.y, opacity: s.link === 'online' ? 1 : 0.5 }} title={nameOf(s)}>
               {s.kind === 'open' ? <span className="avatar" style={{ width: m.r * 1.9, height: m.r * 1.9, borderStyle: 'dashed' }} /> : <Avatar id={s.avatar} size={m.r * 1.9} />}

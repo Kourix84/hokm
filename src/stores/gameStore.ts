@@ -3,7 +3,7 @@ import type { HintReason } from '@/ai';
 import type { Card, HandResult, PlayerView, Seat, Suit, Team } from '@/game';
 import type { GuestStatus } from '@/multiplayer/guest';
 import type { RoomSnapshot } from '@/multiplayer/protocol';
-import type { ReactionId, SeatInfo } from '@/session/players';
+import type { ReactionId, SeatInfo, ThrowId } from '@/session/players';
 import type { Pace } from '@/session/timing';
 import type { AchievementId } from './statisticsStore';
 
@@ -20,8 +20,18 @@ export interface ShownReaction {
   id: ReactionId;
 }
 
+/** Something on its way across the table. */
+export interface Flying {
+  key: number;
+  from: Seat;
+  to: Seat;
+  item: ThrowId;
+}
+
 export interface GameData {
   mode: null | 'solo' | 'host' | 'guest';
+  /** Number of today's hand while that is what is being played. */
+  daily: number | null;
   view: PlayerView | null;
   seats: SeatInfo[];
   /** Our own public player id in a room. */
@@ -31,18 +41,22 @@ export interface GameData {
   timer: { seat: Seat; endsAt: number; totalMs: number } | null;
   elapsedMs: number;
   /** Action sent but not confirmed yet: blocks a second play. */
-  pending: Card | 'trump' | null;
+  pending: Card | 'trump' | 'discard' | 'draft' | null;
   /** Card lifted for preview. */
   selected: Card | null;
   hovered: Card | null;
+  /** Two players: cards marked to be thrown away. */
+  picked: Card[];
   trumpHover: Suit | null;
   trumpPick: Suit | null;
   celebration: Celebration | null;
   reactions: ShownReaction[];
-  hint: { card: Card | null; suit: Suit | null; reason: HintReason | 'hintTrump' } | null;
+  throws: Flying[];
+  hint: { card: Card | null; suit: Suit | null; keep?: boolean; reason: HintReason | 'hintTrump' } | null;
   paused: boolean;
   net: GuestStatus | null;
-  hosting: 'idle' | 'opening' | 'open';
+  /** `reopening`: looking for a room we ran before a reload. */
+  hosting: 'idle' | 'opening' | 'open' | 'reopening';
   hostError: string | null;
   signal: boolean;
   unlocked: AchievementId[];
@@ -53,8 +67,8 @@ export interface GameData {
 }
 
 export const EMPTY_GAME: GameData = {
-  mode: null, view: null, seats: [], me: null, room: null, pace: 'normal', timer: null, elapsedMs: 0, pending: null, selected: null, hovered: null,
-  trumpHover: null, trumpPick: null, celebration: null, reactions: [], hint: null, paused: false, net: null, hosting: 'idle', hostError: null,
+  mode: null, daily: null, view: null, seats: [], me: null, room: null, pace: 'normal', timer: null, elapsedMs: 0, pending: null, selected: null, hovered: null, picked: [],
+  trumpHover: null, trumpPick: null, celebration: null, reactions: [], throws: [], hint: null, paused: false, net: null, hosting: 'idle', hostError: null,
   signal: true, unlocked: [], announcement: '', resetKey: 0,
 };
 

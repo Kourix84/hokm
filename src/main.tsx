@@ -10,7 +10,7 @@ import { bootDone, bootStep } from './boot';
 import { unlockAudio } from './audio/engine';
 import { installPwa } from './components/menus/pwa';
 import { codeFromText } from './multiplayer/protocol';
-import { installLifecycle } from './session/controller';
+import { installLifecycle, reopenAfterReload } from './session/controller';
 import { effectiveAnim, useSettings } from './stores/settingsStore';
 import { safeStorage, storageBlocked } from './stores/storage';
 import { useUi } from './stores/uiStore';
@@ -45,7 +45,9 @@ if (storageBlocked()) ui.toast('saveFailed', undefined, 'warn');
 
 // An invitation link leads straight to its room.
 const invited = new URLSearchParams(location.search).get('room');
-if (invited) {
+if (reopenAfterReload(invited && codeFromText(invited))) {
+  ui.set({ introDone: true });
+} else if (invited) {
   ui.set({ code: codeFromText(invited), introDone: true });
   ui.go('join');
 }

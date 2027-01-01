@@ -282,8 +282,55 @@ const SOUNDS = {
   reaction: () => {
     tone({ freq: 420, to: 880, dur: 0.12, gain: 0.1, bus: 'notify' });
   },
+  toss: () => hiss({ dur: 0.42, freq: 700, to: 2600, gain: 0.12, attack: 0.16 }),
+  splat: () => {
+    hiss({ dur: 0.16, freq: 900, to: 260, q: 0.6, gain: 0.5 });
+    tone({ freq: 190, to: 60, dur: 0.14, gain: 0.25 });
+    hiss({ at: 0.09, dur: 0.1, freq: 1600, to: 500, q: 2, gain: 0.14 });
+  },
+  slap: () => {
+    hiss({ dur: 0.06, freq: 1900, q: 0.7, gain: 0.5 });
+    tone({ freq: 240, to: 120, dur: 0.08, gain: 0.25, type: 'triangle' });
+    hiss({ at: 0.3, dur: 0.05, freq: 900, gain: 0.16 });
+  },
+  clink: () => {
+    for (const [at, f] of [[0, 2350], [0.07, 2780], [0.17, 2520]] as const) tone({ at, freq: f, dur: 0.35, gain: 0.07 });
+    hiss({ dur: 0.05, freq: 3600, q: 4, gain: 0.12 });
+  },
+  blossom: () => run([4, 7, 9, 11], 0.06, 0.2),
   achievement: () => run([0, 4, 7, 11], 0.08, 0.26, 'notify'),
 };
+
+/** Somebody talking behind a wall: the melody of a short exclamation without words. */
+export function murmur(syllables: number, pitch: number): void {
+  if (!ctx || ctx.state !== 'running') return;
+  const base = 150 * pitch;
+  for (let i = 0; i < syllables; i++) {
+    const t = ctx.currentTime + i * 0.13;
+    const last = i === syllables - 1;
+    const dur = last ? 0.3 : 0.12;
+    const f = base * (last ? 1.5 : 1 + ((i * 5) % 3) * 0.12);
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(f, t);
+    osc.frequency.linearRampToValueAtTime(last ? f * 0.72 : f * 1.06, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.5, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    // Two resonances make it sound like a mouth instead of a buzzer.
+    for (const [freq, q] of [[620 + (i % 3) * 130, 7], [1250 + (i % 2) * 420, 9]] as const) {
+      const mouth = ctx.createBiquadFilter();
+      mouth.type = 'bandpass';
+      mouth.frequency.value = freq * (0.85 + pitch * 0.15);
+      mouth.Q.value = q;
+      osc.connect(mouth).connect(g);
+    }
+    g.connect(buses.notify);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
+  }
+}
 
 export type SoundName = keyof typeof SOUNDS;
 

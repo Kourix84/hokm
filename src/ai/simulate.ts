@@ -1,4 +1,4 @@
-import { SUITS, rankOf, suitOf, teamOf, type Card, type PlayerView, type Rng, type Suit } from '@/game';
+import { SUITS, handSize, handWinner, rankOf, suitOf, teamOf, type Card, type PerTeam, type PlayerView, type Players, type Rng, type Seat, type Suit, type Team } from '@/game';
 import { remember, type Memory } from './memory';
 import { heuristicCard } from './strategy';
 import { trumpScore } from './trump';
@@ -6,6 +6,7 @@ import { trumpScore } from './trump';
 /**
  * Expert play: sample deals that fit everything publicly known, play each legal
  * card in every sampled deal, and keep the card with the best average result.
+ * With two players, a fifth hand holds whatever lies thrown away.
  * Hands are 13-bit masks per suit so a full playout costs microseconds.
  */
 const SI: Record<Suit, number> = { S: 0, H: 1, D: 2, C: 3 };
@@ -21,23 +22,25 @@ export interface Budget {
 
 /** Deals the unseen cards at random while respecting hand sizes and known voids. */
 export function sampleHands(v: PlayerView, m: Memory, need: number[], rng: Rng): Uint16Array | null {
-  const hands = new Uint16Array(16);
+  const hands = new Uint16Array(20);
+  const all = [0, 1, 2, 3, 4];
+  const barred = (p: number, s: Suit) => p < 4 && m.voids[p]!.has(s);
   for (const c of v.hand) hands[v.you * 4 + suitIdx(c)]! |= bit(c);
   const cards = m.unseen.slice();
   for (let i = cards.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [cards[i], cards[j]] = [cards[j]!, cards[i]!];
   }
-  const room = need.slice();
-  const options = SUITS.map((s) => [0, 1, 2, 3].filter((p) => need[p]! > 0 && !m.voids[p]!.has(s)).length);
+  const room = all.map((p) => need[p] ?? 0);
+  const options = SUITS.map((s) => all.filter((p) => room[p]! > 0 && !barred(p, s)).length);
   cards.sort((a, b) => options[suitIdx(a)]! - options[suitIdx(b)]!);
   for (const c of cards) {
     let total = 0;
-    for (let p = 0; p < 4; p++) if (!m.voids[p]!.has(suitOf(c))) total += room[p]!;
+    for (const p of all) if (!barred(p, suitOf(c))) total += room[p]!;
     if (total === 0) return null;
     let pick = rng() * total;
-    for (let p = 0; p < 4; p++) {
-      if (m.voids[p]!.has(suitOf(c))) continue;
+    for (const p of all) {
+      if (barred(p, suitOf(c))) continue;
       pick -= room[p]!;
       if (pick < 0 && room[p]! > 0) {
         hands[p * 4 + suitIdx(c)]! |= bit(c);
@@ -50,6 +53,7 @@ export function sampleHands(v: PlayerView, m: Memory, need: number[], rng: Rng):
 }
 
 interface Table {
+  n: Players;
   hands: Uint16Array;
   trump: number;
   turn: number;
@@ -58,7 +62,7 @@ interface Table {
   bestSuit: number;
   bestRank: number;
   played: number;
-  tricks: [number, number];
+  tricks: PerTeam;
   hakemTeam: number;
 }
 
@@ -77,9 +81,9 @@ function put(t: Table, s: number, r: number) {
     t.bestRank = r;
   }
   t.played++;
-  t.turn = (t.turn + 1) & 3;
-  if (t.played === 4) {
-    t.tricks[(t.bestSeat & 1) as 0 | 1]++;
+  t.turn = (t.turn + 1) % t.n;
+  if (t.played === t.n) {
+    t.tricks[teamOf(t.bestSeat as Seat, t.n)]++;
     t.turn = t.bestSeat;
     t.played = 0;
   }
@@ -105,13 +109,13 @@ function policy(t: Table, rng: Rng): number {
           lowKey = key;
           lowS = s;
         }
-      } else if (boss && others && (t.turn & 1) === t.hakemTeam) return s * 16 + r;
+      } else if (boss && others && teamOf(t.turn as Seat, t.n) === t.hakemTeam) return s * 16 + r;
     }
     if (lowS < 0) return trump * 16 + top(hands[h + trump]!);
     return lowS * 16 + bottom(hands[h + lowS]!);
   }
-  const mateWins = ((t.bestSeat + 2) & 3) === t.turn;
-  const last = t.played === 3;
+  const mateWins = t.n === 4 && ((t.bestSeat + 2) & 3) === t.turn;
+  const last = t.played === t.n - 1;
   const follow = hands[h + t.led]!;
   if (follow) {
     const canWin = t.bestSuit === t.led ? follow & ~((2 << t.bestRank) - 1) : 0;
@@ -120,7 +124,7 @@ function policy(t: Table, rng: Rng): number {
     const r = top(canWin);
     const others = (hands[t.led]! | hands[4 + t.led]! | hands[8 + t.led]! | hands[12 + t.led]!) & ~follow;
     if (others < 1 << r && !(mateWins && others < 1 << t.bestRank)) return t.led * 16 + r;
-    if (t.played === 2 && !mateWins) return t.led * 16 + r;
+    if (t.played === t.n - 2 && !mateWins) return t.led * 16 + r;
     return t.led * 16 + bottom(follow);
   }
   const trumps = hands[h + trump]!;
@@ -141,28 +145,35 @@ function policy(t: Table, rng: Rng): number {
   return pick < 0 ? trump * 16 + bottom(trumps) : pick * 16 + key;
 }
 
-function playout(t: Table, team: number, needUs: number, needThem: number, rng: Rng): number {
-  while (t.tricks[0] < 7 && t.tricks[1] < 7) {
+function playout(t: Table, v: PlayerView, team: Team, rng: Rng): number {
+  let winner = handWinner(t.tricks, t.n);
+  while (winner === null) {
     const m = policy(t, rng);
     put(t, m >> 4, m & 15);
+    if (t.played === 0) winner = handWinner(t.tricks, t.n);
   }
-  const winner = t.tricks[0] >= 7 ? 0 : 1;
-  const shut = t.tricks[winner === 0 ? 1 : 0] === 0;
-  const raw = shut ? (winner === t.hakemTeam ? 2 : 3) : 1;
+  const most = Math.max(...t.tricks);
+  const shut = t.tricks[winner] >= 7 && t.tricks[0] + t.tricks[1] + t.tricks[2] === t.tricks[winner];
+  const raw = shut ? (winner === t.hakemTeam ? 2 : v.rules.hakemKoti) : 1;
   // Points beyond the target are worthless, so the score line changes how much risk is right.
-  const points = Math.min(raw, winner === team ? needUs : needThem);
-  const margin = (t.tricks[team as 0 | 1] - t.tricks[(1 - team) as 0 | 1]) * 0.012;
-  return (winner === team ? points : -points) + margin;
+  const points = Math.min(raw, v.target - v.score[winner]);
+  // With three players a lead is only worth something while it is not shared.
+  const margin = t.n === 3 ? (t.tricks[team] - most) * 0.006 : (t.tricks[team] - t.tricks[team === 0 ? 1 : 0]) * 0.012;
+  if (winner === team) return points + margin;
+  return (t.n === 3 ? -points / 2 : -points) + margin;
 }
+
+const open = (v: PlayerView, hands: Uint16Array, trump: number, leader: number, tricks: Readonly<PerTeam>): Table => ({
+  n: v.players, hands, trump, turn: leader, led: 0, bestSeat: 0, bestSuit: 0, bestRank: 0, played: 0, tricks: [tricks[0], tricks[1], tricks[2]], hakemTeam: teamOf(v.hakem, v.players),
+});
 
 export function expertCard(v: PlayerView, budget: Budget, rng: Rng): Card {
   const legal = v.legal;
   if (legal.length === 1) return legal[0]!;
   const m = remember(v);
-  const need = v.counts.map((n, p) => (p === v.you ? 0 : n));
-  const team = teamOf(v.you);
-  const needUs = v.target - v.score[team];
-  const needThem = v.target - v.score[team === 0 ? 1 : 0];
+  // The last entry is the pile of cards other people threw away.
+  const need = [...v.counts.map((n, p) => (p === v.you ? 0 : n)), v.discards - v.gone.length];
+  const team = teamOf(v.you, v.players);
   const totals = new Float64Array(legal.length);
   const prior = heuristicCard(v, true);
   const trump = SI[v.trump!];
@@ -181,10 +192,10 @@ export function expertCard(v: PlayerView, budget: Budget, rng: Rng): Card {
     samples++;
     for (let i = 0; i < legal.length; i++) {
       const c = legal[i]!;
-      const t: Table = { hands: hands.slice(), trump, turn: v.trick.leader, led: 0, bestSeat: 0, bestSuit: 0, bestRank: 0, played: 0, tricks: [v.tricks[0], v.tricks[1]], hakemTeam: teamOf(v.hakem) };
+      const t = open(v, hands.slice(), trump, v.trick.leader, v.tricks);
       for (const p of v.trick.plays) put(t, suitIdx(p.card), rankOf(p.card) - 2);
       put(t, suitIdx(c), rankOf(c) - 2);
-      totals[i]! += playout(t, team, needUs, needThem, rng);
+      totals[i]! += playout(t, v, team, rng);
     }
   }
   if (samples === 0) return prior;
@@ -199,16 +210,15 @@ export function expertTrump(v: PlayerView, budget: Budget, rng: Rng): Suit {
   const m = remember(v);
   const totals = [0, 0, 0, 0];
   const until = performance.now() + budget.ms;
-  const need = [13, 13, 13, 13];
-  need[v.you] = 8;
+  const size = handSize(v.players);
+  const need = [0, 1, 2, 3].map((p) => (p >= v.players ? 0 : p === v.you ? size - 5 : size));
   let samples = 0;
   while (samples < budget.maxSamples && ((samples & 3) !== 3 || performance.now() < until)) {
     const hands = sampleHands(v, m, need, rng);
     if (!hands) break;
     samples++;
     for (let s = 0; s < 4; s++) {
-      const t: Table = { hands: hands.slice(), trump: s, turn: v.you, led: 0, bestSeat: 0, bestSuit: 0, bestRank: 0, played: 0, tricks: [0, 0], hakemTeam: teamOf(v.you) };
-      totals[s]! += playout(t, teamOf(v.you), 7, 7, rng);
+      totals[s]! += playout(open(v, hands.slice(), s, v.you, [0, 0, 0]), { ...v, score: [0, 0, 0] }, teamOf(v.you, v.players), rng);
     }
   }
   const value = (s: number) => (samples ? totals[s]! / samples : 0) + trumpScore(v.hand, SUITS[s]!) * 0.03;

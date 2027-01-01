@@ -129,10 +129,10 @@ describe('lobby', () => {
   });
   it('lays out two players as partners or rivals', async () => {
     const a = await setup({ humans: 2 }, { together: true });
-    expect(a.last().room.seats[2].kind).toBe('open');
+    expect(a.last().room.seats[2]!.kind).toBe('open');
     const b = await setup({ humans: 2 }, { together: false });
-    expect(b.last().room.seats[1].kind).toBe('open');
-    expect(b.last().room.seats[2].kind).toBe('ai');
+    expect(b.last().room.seats[1]!.kind).toBe('open');
+    expect(b.last().room.seats[2]!.kind).toBe('ai');
   });
   it('shows room info before joining', async () => {
     const { client } = await setup({ humans: 3 });
@@ -202,8 +202,8 @@ describe('lobby', () => {
     expect(last().room.seats.filter((s) => s.ready)).toHaveLength(3);
     a.guest.send({ type: 'CHANGE_SEAT', seat: 3 });
     await tick();
-    expect(last().room.seats[3].name).toBe('A');
-    expect(last().room.seats[3].ready).toBe(false);
+    expect(last().room.seats[3]!.name).toBe('A');
+    expect(last().room.seats[3]!.ready).toBe(false);
     a.guest.send({ type: 'CHANGE_SEAT', seat: 0 });
     await tick();
     expect(a.errors).toContain('seatTaken');
@@ -212,7 +212,7 @@ describe('lobby', () => {
     expect(b.room.swap).toEqual({ from: 3, to: 2 });
     b.guest.send({ type: 'ANSWER_SWAP', accept: true });
     await tick();
-    expect(last().room.seats[2].name).toBe('A');
+    expect(last().room.seats[2]!.name).toBe('A');
     host.shuffleTeams();
     await tick();
     expect(last().room.seats.map((s) => s.name).sort()).toEqual(['', 'A', 'B', 'Host']);
@@ -239,10 +239,10 @@ describe('lobby', () => {
   it('removes players', async () => {
     const { client, host, last } = await setup();
     const a = await client('A').join();
-    host.kick(last().room.seats[2].playerId!);
+    host.kick(last().room.seats[2]!.playerId!);
     await tick();
     expect(a.status).toEqual({ step: 'failed', reason: 'removed' });
-    expect(last().room.seats[2].kind).toBe('open');
+    expect(last().room.seats[2]!.kind).toBe('open');
   });
 });
 
@@ -298,7 +298,7 @@ describe('match', () => {
     host.perform({ type: 'REQUEST_REMATCH' });
     await tick(5);
     expect(last().room.status).toBe('match');
-    expect(last().view!.score).toEqual([0, 0]);
+    expect(last().view!.score).toEqual([0, 0, 0]);
     expect(last().room.code).toBe(code);
   });
 
@@ -336,13 +336,13 @@ describe('match', () => {
     net.online = false;
     net.cut(0);
     await tick();
-    expect(last().room.seats[2].link).toBe('lost');
-    expect(last().room.seats[2].lostMs).toBeGreaterThan(29_000);
+    expect(last().room.seats[2]!.link).toBe('lost');
+    expect(last().room.seats[2]!.lostMs).toBeGreaterThan(29_000);
     await tick(3000);
     net.online = true;
     await tick(3000);
     expect(a.status.step).toBe('joined');
-    expect(last().room.seats[2].link).toBe('online');
+    expect(last().room.seats[2]!.link).toBe('online');
     expect(a.view.hand).toEqual(before.hand);
     expect(a.view.turn).toBe(a.view.you);
   });
@@ -358,14 +358,14 @@ describe('match', () => {
     await tick(20_000);
     expect(last().view!.rev).toBe(revBefore);
     await tick(14_000);
-    expect(last().room.seats[2].link).toBe('takenOver');
+    expect(last().room.seats[2]!.link).toBe('takenOver');
     expect(last().view!.rev).toBeGreaterThan(revBefore);
     net.online = true;
     const back = new Client(net, host.code, 'A');
     back.store.set(host.code, token);
     await back.open();
     expect(back.status.step).toBe('joined');
-    expect(last().room.seats[2].link).toBe('online');
+    expect(last().room.seats[2]!.link).toBe('online');
     expect(back.view.you).toBe(2);
   });
 
@@ -376,7 +376,7 @@ describe('match', () => {
     await spy.open();
     expect(spy.status).toEqual({ step: 'failed', reason: 'started' });
     expect(spy.snaps).toHaveLength(0);
-    expect(last().room.seats[2].link).toBe('online');
+    expect(last().room.seats[2]!.link).toBe('online');
   });
 
   it('tells guests when the host leaves or vanishes', async () => {

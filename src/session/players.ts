@@ -1,4 +1,4 @@
-import { SEATS, type GameEvent, type Rng, type Seat, partnerOf, teamOf } from '@/game';
+import { type GameEvent, type Players, type Rng, type Seat, partnerOf, teamOf } from '@/game';
 
 export const AVATAR_IDS = [
   'luti', 'wrestler', 'teahouse', 'driver', 'nowruz', 'musician', 'grandma', 'lady', 'singer', 'lion', 'cat', 'rooster',
@@ -46,10 +46,25 @@ export function aiSeat(seat: Seat, index: number): SeatInfo {
 
 export const EMOJI = ['😂', '😎', '🔥', '👑', '👏', '😭', '😏', '🤯', '❤️', '💀', '🤝', '🫡'] as const;
 export const MESSAGE_COUNT = 27;
-/** Reactions travel as short ids: e0..e11 for emoji, m0..m26 for quick messages. */
-export type ReactionId = `e${number}` | `m${number}`;
+/** Lines that are spoken out loud as well as shown. */
+export const VOICE_COUNT = 8;
+/** Reactions travel as short ids: e0.. for emoji, m0.. for quick messages, v0.. for spoken lines. */
+export type ReactionId = `e${number}` | `m${number}` | `v${number}`;
+const LIMITS = { e: EMOJI.length, m: MESSAGE_COUNT, v: VOICE_COUNT };
 export const isReaction = (x: unknown): x is ReactionId =>
-  typeof x === 'string' && /^[em]\d{1,2}$/.test(x) && Number(x.slice(1)) < (x[0] === 'e' ? EMOJI.length : MESSAGE_COUNT);
+  typeof x === 'string' && /^[emv]\d{1,2}$/.test(x) && Number(x.slice(1)) < LIMITS[x[0] as 'e' | 'm' | 'v'];
+
+/** Things that fly across the table. Tea and flowers are meant kindly. */
+export const THROWS = ['tomato', 'slipper', 'tea', 'flower'] as const;
+export type ThrowId = (typeof THROWS)[number];
+export const isThrow = (x: unknown): x is ThrowId => THROWS.includes(x as ThrowId);
+
+/** Computer players answer about every second throw: kindness with kindness, a tomato with a tomato. */
+export function aiThrowBack(item: ThrowId, rng: Rng): ThrowId | null {
+  if (rng() < 0.45) return null;
+  const kind = item === 'tea' || item === 'flower';
+  return kind ? (rng() < 0.5 ? 'tea' : 'flower') : rng() < 0.5 ? 'tomato' : 'slipper';
+}
 
 const emoji = (e: (typeof EMOJI)[number]): ReactionId => `e${EMOJI.indexOf(e)}`;
 const MOOD_WIN: Record<Mood, ReactionId[]> = {
@@ -68,9 +83,11 @@ const MOOD_LOSE: Record<Mood, ReactionId[]> = {
 /** Computer players react now and then, in character. Purely cosmetic. */
 export function aiBanter(events: readonly GameEvent[], seats: readonly SeatInfo[], rng: Rng): { seat: Seat; id: ReactionId } | null {
   for (const e of events) {
+    const n = seats.length as Players;
     let happy: Seat | null = null;
     let chance = 0;
     if (e.type === 'HAND_COMPLETED') {
+      // Any seat of the winning side stands for it.
       happy = e.result.winner;
       chance = e.result.kind === 'normal' ? 0.45 : 1;
     } else if (e.type === 'CARD_PLAYED' && e.cut && e.winning === e.seat) {
@@ -78,11 +95,12 @@ export function aiBanter(events: readonly GameEvent[], seats: readonly SeatInfo[
       chance = 0.12;
     }
     if (happy === null || rng() > chance) continue;
-    const pool = SEATS.filter((s) => seats[s]?.kind === 'ai' && (e.type === 'HAND_COMPLETED' || s === happy || s === partnerOf(happy!)));
+    const team = teamOf(happy, n);
+    const pool = seats.filter((s) => s.kind === 'ai' && (e.type === 'HAND_COMPLETED' || s.seat === happy || s.seat === partnerOf(happy!, n))).map((s) => s.seat);
     const seat = pool[Math.floor(rng() * pool.length)];
     if (seat === undefined) continue;
     const mood = AI_PLAYERS.find((p) => p.name === seats[seat]!.name)?.mood ?? 'calm';
-    const list = (teamOf(seat) === teamOf(happy) ? MOOD_WIN : MOOD_LOSE)[mood];
+    const list = (teamOf(seat, n) === team ? MOOD_WIN : MOOD_LOSE)[mood];
     return { seat, id: list[Math.floor(rng() * list.length)]! };
   }
   return null;

@@ -1,31 +1,5 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
-import { move, playOut, scores, visit } from './helpers';
-
-/** Uses the real public PeerServer and real WebRTC between separate browser profiles. */
-const quick = { quality: 'flat', confirm: false, target: 3 };
-
-async function host(browser: Browser, humans: 2 | 3 | 4, more: Record<string, unknown> = {}): Promise<{ page: Page; link: string }> {
-  const page = await visit(browser, { name: 'Hossein', settings: { ...quick, ...more } });
-  await page.getByRole('button', { name: 'Create Room' }).click();
-  await page.locator('.choice', { hasText: `${humans} players` }).first().click();
-  await page.locator('.choice', { hasText: 'Fast' }).click();
-  await page.locator('.sheet-foot .primary').click();
-  await expect(page.getByTestId('code')).toBeVisible({ timeout: 25_000 });
-  return { page, link: (await page.getByTestId('link').textContent())! };
-}
-async function join(browser: Browser, link: string, name: string, more: Record<string, unknown> = {}): Promise<Page> {
-  const page = await visit(browser, { url: link, name: null, settings: { ...quick, ...more } });
-  await expect(page.locator('.invited')).toBeVisible({ timeout: 25_000 });
-  await page.locator('input.text').fill(name);
-  await page.locator('.sheet-foot .primary').click();
-  await expect(page.locator('.lobby')).toBeVisible({ timeout: 15_000 });
-  return page;
-}
-const ready = (p: Page) => p.locator('.lobby .sheet-foot .btn').last().click();
-const start = async (h: Page) => {
-  await expect(h.getByRole('button', { name: 'Start Game' })).toBeEnabled();
-  await h.getByRole('button', { name: 'Start Game' }).click();
-};
+import { expect, test } from '@playwright/test';
+import { host, join, move, playOut, quick, ready, scores, start, visit } from './helpers';
 
 test('two people and two computers play a whole match and a rematch', async ({ browser }) => {
   // Rooms have no instant pace, so up to five full hands take a few minutes.

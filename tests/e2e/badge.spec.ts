@@ -39,8 +39,12 @@ for (const lang of ['en', 'fa'] as const)
         await page.getByRole('tab').nth(i).click();
         expect(await covered(page), `lobby tab ${i}`).toEqual([]);
       }
-      await page.locator('.lobby header .btn').click();
-      await page.locator('.sheet-foot .danger').click();
+      // Without the mark of its tab the room is offered in the menu instead of opening by itself.
+      await page.evaluate(() => sessionStorage.clear());
+      await page.goto('/');
+      await addBadge(page);
+      await expect(page.locator('.menu-play .resume')).toHaveCount(1);
+      await expect.poll(() => covered(page), { message: 'menu with a room' }).toEqual([]);
       await startSolo(page);
       await expect
         .poll(async () => {
@@ -52,4 +56,11 @@ for (const lang of ['en', 'fa'] as const)
       // Making room for the badge must not push the other end of the hand off the screen.
       const cut = await page.locator('.hand button').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().left < 0).map((e) => e.getAttribute('aria-label')));
       expect(cut, 'cards cut off on the left').toEqual([]);
+      // The fullest menu: a room and a match to go back to.
+      await page.goto('/');
+      await addBadge(page);
+      await expect(page.locator('.menu-play .resume')).toHaveCount(2);
+      await expect.poll(() => covered(page), { message: 'menu with both' }).toEqual([]);
+      const over = await page.locator('.menu-play .btn').evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().top < 0).map((e) => e.textContent));
+      expect(over, 'buttons whose text does not fit').toEqual([]);
     });

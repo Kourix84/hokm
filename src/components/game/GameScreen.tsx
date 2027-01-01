@@ -1,25 +1,29 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { History, Lightbulb, LogOut, Pause, Settings as Cog, SmilePlus, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { otherTeam, teamOf, type PlayerView } from '@/game';
+import { sideOf, teamOf, teamsOf, type PlayerView, type Team } from '@/game';
 import { useT, type Key } from '@/i18n';
-import { askHint, callTrump, skip } from '@/session/controller';
-import { isDecider, speed, trickRun } from '@/session/effects';
+import { askHint, callTrump, canHint, leave, skip } from '@/session/controller';
+import { isDecider, speed, trickRun, winLine } from '@/session/effects';
 import { T } from '@/session/timing';
 import { useGame } from '@/stores/gameStore';
 import { useSettings } from '@/stores/settingsStore';
 import { useUi } from '@/stores/uiStore';
-import { project } from '@/table/layout';
+import { project, STOCK } from '@/table/layout';
 import { SYMBOL_ORDER, symbolSpot } from '@/table/symbols';
 import { useLayout } from '@/table/useLayout';
+import { DailyScreen } from '../menus/Daily';
 import { Btn, IconBtn, SuitIcon } from '../ui';
+import { DiscardChoice, DraftChoice } from './Draft';
 import { CardTip, Hand } from './Hand';
 import { Results } from './Results';
 import { Bubbles, medalAt, Seats } from './Seats';
+import { Throws } from './Throws';
 
 export function GameScreen({ flat, wake }: { flat: boolean; wake: () => void }) {
   const view = useGame((s) => s.view);
   const celebration = useGame((s) => s.celebration);
+  const daily = useGame((s) => s.daily);
   const l = useLayout((s) => s.l);
   if (!view) return null;
   const over = view.phase === 'matchEnd' && (!celebration || celebration.kind === 'match');
@@ -37,18 +41,23 @@ export function GameScreen({ flat, wake }: { flat: boolean; wake: () => void }) 
           <Actions view={view} />
           <HintBox />
           {view.phase === 'chooseTrump' && view.hakem === view.you && <TrumpChoice key={view.handNo} flat={flat} />}
+          {view.phase === 'discard' && <DiscardChoice view={view} />}
+          {view.phase === 'draft' && <DraftChoice view={view} />}
         </>
       )}
       <Bubbles l={l} flat={flat} />
+      <Throws l={l} />
       <AnimatePresence>{celebration && celebration.kind !== 'match' && <Party key={celebration.id} />}</AnimatePresence>
-      {over && <Results />}
+      {over && (daily ? <DailyScreen onClose={leave} /> : <Results />)}
     </div>
   );
 }
 
 function Hud({ view }: { view: PlayerView }) {
-  const { t, n } = useT();
+  const { t, n, seat: nameOf } = useT();
   const mode = useGame((s) => s.mode);
+  const seats = useGame((s) => s.seats);
+  const daily = useGame((s) => s.daily);
   const net = useGame((s) => s.net);
   const signal = useGame((s) => s.signal);
   const { muted, set } = useSettings();
@@ -57,21 +66,28 @@ function Hud({ view }: { view: PlayerView }) {
   const low = useLayout((s) => s.l.h < 500);
   const spacious = useLayout((s) => s.l.w > 1000);
   const open = useUi((s) => s.open);
-  const us = teamOf(view.you);
+  const three = view.players === 3;
   const good = mode === 'guest' ? net?.step === 'joined' : signal;
-  const score = (team: 0 | 1, mine: boolean) => (
-    <section className={`score ${mine ? 'us' : 'them'}`} aria-label={`${t(mine ? 'yourTeam' : 'opponents')}: ${t('match')} ${view.score[team]}, ${t('tricks')} ${view.tricks[team]}`}>
-      <h3><i className={`team t${mine ? 0 : 1}`} />{t(mine ? 'yourTeam' : 'opponents')}</h3>
-      <dl><dt>{t('match')}</dt><dd><Tick value={n(view.score[team])} /><small>/{n(view.target)}</small></dd></dl>
-      <dl><dt>{t('tricks')}</dt><dd><Tick value={n(view.tricks[team])} /><small>/{n(7)}</small></dd></dl>
-      {view.score[team] === view.target - 1 && <span className="mp">{t('matchPoint')}</span>}
-    </section>
-  );
+  // A team at a table of four, otherwise a person. Three players have no fixed number of tricks to reach.
+  const score = (team: Team) => {
+    const side = sideOf(team, view.you, view.players);
+    const name = view.players === 4 ? t(side ? 'opponents' : 'yourTeam') : side ? nameOf(seats[team]) : t('you');
+    return (
+      <section key={team} className={`score ${SIDES[side]}`} aria-label={`${name}: ${t('match')} ${view.score[team]}, ${t('tricks')} ${view.tricks[team]}`}>
+        <h3><i className={`team t${side}`} /><bdi>{name}</bdi></h3>
+        {!daily && <dl><dt>{t('match')}</dt><dd><Tick value={n(view.score[team])} />{!three && <small>/{n(view.target)}</small>}</dd></dl>}
+        <dl><dt>{t('tricks')}</dt><dd><Tick value={n(view.tricks[team])} />{!three && <small>/{n(7)}</small>}</dd></dl>
+        {view.target > 1 && view.score[team] === view.target - 1 && <span className="mp">{t('matchPoint')}</span>}
+      </section>
+    );
+  };
+  const order = teamsOf(view.players).slice().sort((a, b) => sideOf(a, view.you, view.players) - sideOf(b, view.you, view.players));
   return (
-    <header className="hud">
-      {score(us, true)}
-      {!wide && <Trump view={view} />}
-      {score(otherTeam(us), false)}
+    <header className={`hud p${view.players}`}>
+      {score(order[0]!)}
+      {!wide && !three && <Trump view={view} />}
+      {order.slice(1).map(score)}
+      {!wide && three && <Trump view={view} />}
       {wide && <div className="center"><Trump view={view} /></div>}
       <div className="hud-side">
         {mode !== 'solo' && wide && (roomy || !good) && (
@@ -87,6 +103,9 @@ function Hud({ view }: { view: PlayerView }) {
   );
 }
 
+/** Class names of the sides: our own, the next one, and the third of three. */
+export const SIDES = ['us', 'them', 'third'] as const;
+
 /** A figure that jumps when it changes. */
 const Tick = ({ value }: { value: string | number }) => (
   <motion.b key={value} initial={{ scale: 1.9, rotate: -14 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 12 }}>{value}</motion.b>
@@ -94,9 +113,10 @@ const Tick = ({ value }: { value: string | number }) => (
 
 function Trump({ view }: { view: PlayerView }) {
   const { t } = useT();
+  const daily = useGame((s) => s.daily);
   return (
     <section className="trumpbox" aria-label={view.trump ? t('trumpIs', { suit: t(view.trump) }) : `${t('trump')}: ${t('noTrump')}`}>
-      <p className="cap">{t('trump')}<small>{t('hand', { n: view.handNo || 1 })}</small></p>
+      <p className="cap">{t('trump')}<small>{daily ? t('dailyHand') : t('hand', { n: view.handNo || 1 })}</small></p>
       <div className="body">
         <motion.span key={view.trump ?? 'none'} className={`suit ${view.trump ? '' : 'none'}`} initial={{ scale: 0.2, rotate: -40 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 420, damping: 13 }}>{view.trump && <SuitIcon suit={view.trump} />}</motion.span>
         <b>{view.trump ? t(view.trump) : '–'}</b>
@@ -107,7 +127,7 @@ function Trump({ view }: { view: PlayerView }) {
 
 /** Short messages on and around the table. */
 function Calls({ view }: { view: PlayerView }) {
-  const { t, seat: nameOf } = useT();
+  const { t, n, seat: nameOf } = useT();
   const l = useLayout((s) => s.l);
   const seats = useGame((s) => s.seats);
   const pending = useGame((s) => s.pending);
@@ -130,12 +150,16 @@ function Calls({ view }: { view: PlayerView }) {
     <>
       {phase === 'hakemDraw' && (
         <div className="callout" style={{ left: l.w / 2, top: low }}>
-          <h2>{drawn ? (view.hakem === view.you ? t('youAreHakem') : t('hakemIs', { name: hakem })) : t('drawing')}</h2>
+          <h2>{drawn ? (view.hakem === view.you ? t('youAreHakem') : t('hakemIs', { name: hakem })) : t(view.rules.firstHakem === 'high' ? 'drawingHigh' : view.rules.firstHakem === 'lot' ? 'drawingLot' : 'drawing')}</h2>
         </div>
       )}
       {phase === 'chooseTrump' && view.hakem !== view.you && (
         <div className="callout" style={{ left: l.w / 2, top: top.y + (l.portrait ? 60 : 40) }}><h2 className="dots">{t('waitingTrump', { name: hakem })}</h2></div>
       )}
+      {(phase === 'discard' || phase === 'draft') && view.turn !== view.you && (
+        <div className="callout" style={{ left: l.w / 2, top: project(l, 0, 0, -1.7).y }}><h2 className="dots">{t(phase === 'draft' ? 'draftWait' : 'discardWait', { name: nameOf(seats[view.turn]) })}</h2></div>
+      )}
+      {phase === 'draft' && <div className="stock" role="img" aria-label={t('stockLeft', { n: view.stock })} style={{ left: project(l, STOCK.x, 0.3, STOCK.z).x, top: project(l, STOCK.x, 0.3, STOCK.z).y }}>{n(view.stock)}</div>}
       {phase === 'dealing' && view.trump && <div className="callout soft" style={{ left: l.w / 2, top: project(l, 0, 0, l.b * 0.42).y }}><h2>{t('trumpIs', { suit: t(view.trump) })}</h2></div>}
       {phase === 'playing' && isDecider(view) && view.trick.plays.length === 0 && <div className="callout" style={{ left: l.w / 2, top: top.y }}><h2>{t('decider')}</h2></div>}
       {phase === 'trickEnd' && run && run.n >= 3 && <div className="callout" style={{ left: l.w / 2, top: project(l, 0, 0, l.b * 0.62).y }}><p>{t('streak', { n: run.n })}</p></div>}
@@ -153,7 +177,7 @@ function Calls({ view }: { view: PlayerView }) {
 function Actions({ view }: { view: PlayerView }) {
   const { t } = useT();
   const l = useLayout((s) => s.l);
-  const mode = useGame((s) => s.mode);
+  const solo = useGame((s) => s.mode === 'solo' && !s.daily);
   const allowed = useGame((s) => s.room?.config.reactions ?? true);
   const { hints, reactions } = useSettings();
   const { overlay, open } = useUi();
@@ -164,8 +188,8 @@ function Actions({ view }: { view: PlayerView }) {
     : { right: 12 + l.insets.right, bottom: 12 + Math.max(l.insets.bottom, l.badge.h), flexDirection: 'column' as const };
   return (
     <div className="actions" style={place}>
-      {mode === 'solo' && hints && (
-        <IconBtn label={t('hint')} disabled={view.turn !== view.you || (view.phase !== 'playing' && view.phase !== 'chooseTrump')} onClick={() => void askHint()}><Lightbulb /></IconBtn>
+      {solo && hints && (
+        <IconBtn label={t('hint')} disabled={!canHint(view)} onClick={() => void askHint()}><Lightbulb /></IconBtn>
       )}
       <IconBtn label={t('lastTrick')} onClick={() => open('lastTrick')}><History /></IconBtn>
       {allowed && reactions && <IconBtn label={t('react')} className={overlay === 'react' ? 'on' : ''} aria-expanded={overlay === 'react'} onClick={() => open(overlay === 'react' ? 'none' : 'react')}><SmilePlus /></IconBtn>}
@@ -181,7 +205,7 @@ function HintBox() {
   const style = l.portrait ? { left: 12, right: 12, width: 'auto', bottom: l.insets.bottom + l.handH + 6 } : { left: 12 + l.insets.left, bottom: l.insets.bottom + l.handH + 34 };
   return (
     <div className="hint" style={style} role="status">
-      <b>{t('hintTitle', { card: hint.card ? card(hint.card) : t(hint.suit!) })}</b>
+      <b>{hint.card ? t('hintTitle', { card: card(hint.card) }) : hint.suit ? t('hintTitle', { card: t(hint.suit) }) : t(hint.keep === undefined ? 'hintThrow' : hint.keep ? 'keepIt' : 'passIt')}</b>
       {t(hint.reason)}
     </div>
   );
@@ -270,12 +294,15 @@ function Scraps({ count, delay }: { count: number; delay: number }) {
 function Party() {
   const { t } = useT();
   const c = useGame((s) => s.celebration);
-  const you = useGame((s) => s.view?.you ?? 0);
-  const handNo = useGame((s) => s.view?.handNo ?? 0);
+  const view = useGame((s) => s.view);
   // Hakem Koti waits for the crown to hit the table.
   const delay = c?.kind === 'hakemKoti' ? 0.9 : 0;
-  if (!c || c.kind === 'match') return null;
-  const won = c.team === teamOf(you);
+  if (!c || c.kind === 'match' || !view) return null;
+  const mine = teamOf(view.you, view.players);
+  const won = c.team === mine;
+  const handNo = view.handNo;
+  // At a table of three somebody can watch a Hakem fall without having won or lost it.
+  const pleased = won || (c.kind === 'hakemKoti' && c.result && teamOf(c.result.hakem, view.players) !== mine);
   const points = c.result?.points ?? 1;
   return (
     <motion.button type="button" className={`party ${c.kind} ${won ? 'won' : 'lost'}`} aria-label={t('skip')} onClick={skip} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}>
@@ -283,8 +310,8 @@ function Party() {
       {won && <Scraps count={c.kind === 'hand' ? 26 : 54} delay={delay} />}
       <motion.div initial={{ scale: 0.2, y: 20, rotate: -8 }} animate={{ scale: 1, y: 0, rotate: 0 }} transition={{ type: 'spring', stiffness: 300, damping: 12, delay }}>
         {c.kind !== 'hand' && <div className={`big ${c.kind === 'hakemKoti' ? 'long' : ''}`}>{t(c.kind)}</div>}
-        {c.kind !== 'hand' && <p>{t(`${c.kind}${won ? 'Sub' : 'Lost'}` as Key)}</p>}
-        <div className="plain">{t(won ? 'handWon' : 'handLost')}</div>
+        {c.kind !== 'hand' && <p>{t(`${c.kind}${pleased ? 'Sub' : 'Lost'}` as Key)}</p>}
+        <div className="plain">{winLine(view, c.team, mine)}</div>
         {c.kind === 'hand' && <p>{t(`${won ? 'cheer' : 'tease'}${handNo % 4}` as Key)}</p>}
         <p className="pts">{points === 1 ? t('points1') : t('pointsN', { n: points })}</p>
       </motion.div>

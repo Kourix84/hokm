@@ -1,5 +1,5 @@
 import {
-  beats, leadSuit, nextSeat, partnerOf, rankOf, suitOf, teamOf, winningPlay, type Card, type PlayerView, type Seat, type Suit,
+  beats, leadSuit, nextSeat, partnerOf, rankOf, seatsOf, suitOf, teamOf, winningPlay, type Card, type PlayerView, type Suit,
 } from '@/game';
 import { canHoldSuit, isBoss, remember, type Memory } from './memory';
 
@@ -25,15 +25,15 @@ function discard(v: PlayerView, cards: readonly Card[], m: Memory | null): Card 
 
 function lead(v: PlayerView, m: Memory | null): Card {
   const trump = v.trump!;
-  const foes = [nextSeat(v.you), partnerOf(nextSeat(v.you))] as Seat[];
-  const mate = partnerOf(v.you);
+  const mate = partnerOf(v.you, v.players);
+  const foes = seatsOf(v.players).filter((s) => s !== v.you && s !== mate);
   const boss = (c: Card) => (m ? isBoss(c, m.unseen) : rankOf(c) === 14);
   const trumps = v.legal.filter((c) => suitOf(c) === trump);
   const plain = v.legal.filter((c) => suitOf(c) !== trump);
   const foesMayTrump = (s: Suit) => !!m && foes.some((f) => m.voids[f]!.has(s) && canHoldSuit(m, f, trump));
 
   // Strong trump holding on the Hakem's side: pull the opponents' trumps first.
-  const ours = teamOf(v.hakem) === teamOf(v.you);
+  const ours = teamOf(v.hakem, v.players) === teamOf(v.you, v.players);
   const foesHaveTrump = !m || foes.some((f) => canHoldSuit(m, f, trump));
   if (ours && foesHaveTrump && trumps.length >= 4 && trumps.some(boss)) return high(trumps);
 
@@ -44,9 +44,9 @@ function lead(v: PlayerView, m: Memory | null): Card {
     return winners.reduce((a, b) => (out(b) > out(a) ? b : a));
   }
   if (m) {
-    const ruff = plain.filter((c) => m.voids[mate]!.has(suitOf(c)) && canHoldSuit(m, mate, trump) && !foesMayTrump(suitOf(c)));
+    const ruff = mate === null ? [] : plain.filter((c) => m.voids[mate]!.has(suitOf(c)) && canHoldSuit(m, mate, trump) && !foesMayTrump(suitOf(c)));
     if (ruff.length > 0) return low(ruff);
-    if (plain.length === 0 || (!foesHaveTrump && trumps.length > 0 && v.tricks[teamOf(v.you)] + trumps.length >= 7)) return high(trumps);
+    if (plain.length === 0 || (!foesHaveTrump && trumps.length > 0 && v.tricks[teamOf(v.you, v.players)] + trumps.length >= 7)) return high(trumps);
   }
   if (plain.length === 0) return trumps.some(boss) ? high(trumps) : low(trumps);
   // Lead low, away from suits headed by an unprotected king or queen.
@@ -68,12 +68,13 @@ export function heuristicCard(v: PlayerView, useMemory: boolean): Card {
   if (!led) return lead(v, m);
 
   const best = winningPlay(v.trick.plays, v.trump)!;
-  const last = v.trick.plays.length === 3;
-  const third = v.trick.plays.length === 2;
-  const mateWins = best.seat === partnerOf(v.you);
+  const last = v.trick.plays.length === v.players - 1;
+  // Only one more player after us.
+  const third = v.trick.plays.length === v.players - 2;
+  const mateWins = best.seat === partnerOf(v.you, v.players);
   const winners = legal.filter((c) => beats(c, best.card, v.trump, led));
   const following = suitOf(legal[0]!) === led;
-  const next = nextSeat(v.you);
+  const next = nextSeat(v.you, v.players);
   const boss = (c: Card) => (m ? isBoss(c, m.unseen) : rankOf(c) === 14);
   const throwAway = () => (following ? low(legal) : discard(v, legal, m));
 
@@ -93,7 +94,7 @@ export function heuristicCard(v: PlayerView, useMemory: boolean): Card {
   if (following) {
     const sure = winners.filter(boss);
     if (sure.length > 0) return low(sure);
-    // Third to play: push a high card out of the last opponent. Second: stay low and let partner act.
+    // Last but one: push a high card out of the last opponent. Earlier: stay low and let partner act.
     if (third) return high(winners);
     return throwAway();
   }

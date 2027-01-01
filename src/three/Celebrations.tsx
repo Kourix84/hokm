@@ -1,7 +1,7 @@
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import { AdditiveBlending, Color, DoubleSide, Object3D, ShapeGeometry, type Group, type InstancedMesh, type Mesh, type MeshBasicMaterial } from 'three';
-import { SUITS } from '@/game';
+import { SUITS, teamOf } from '@/game';
 import { useGame } from '@/stores/gameStore';
 import { effectiveAnim } from '@/stores/settingsStore';
 import type { Layout } from '@/table/layout';
@@ -16,7 +16,8 @@ import type { TableTheme } from './theme';
 export function Celebrations({ l, theme, budget }: { l: Layout; theme: TableTheme; budget: Budget }) {
   const c = useGame((s) => s.celebration);
   const you = useGame((s) => s.view?.you ?? 0);
-  const won = c ? c.team === you % 2 : false;
+  const players = useGame((s) => s.view?.players ?? 4);
+  const won = c ? c.team === teamOf(you, players) : false;
   const anim = effectiveAnim();
   useEffect(() => {
     if (c?.kind === 'kot') pulse('bloom', '#ffcf7a');
