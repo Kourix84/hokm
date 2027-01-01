@@ -25,7 +25,7 @@ const covered = (page: Page) =>
   }, BOX);
 
 for (const lang of ['en', 'fa'] as const)
-  for (const [width, height] of [[360, 740], [844, 390], [1366, 768]] as const)
+  for (const [width, height] of [[320, 568], [360, 740], [375, 553], [568, 320], [844, 390], [1366, 768]] as const)
     test(`nothing hides under the badge: ${lang} ${width}x${height}`, async ({ browser }) => {
       const page = await visit(browser, { settings: { lang, quality: 'flat', pace: 'instant' }, context: { viewport: { width, height } } });
       await addBadge(page);

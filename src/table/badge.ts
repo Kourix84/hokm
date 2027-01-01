@@ -22,6 +22,7 @@ export function watchBadge(changed: () => void): void {
     if (next.w === now.w && next.h === now.h) return;
     now = next;
     document.documentElement.style.setProperty('--nb', `${next.h}px`);
+    document.documentElement.style.setProperty('--nbw', `${next.w}px`);
     changed();
   };
   const resized = new ResizeObserver(measure);

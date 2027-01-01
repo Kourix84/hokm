@@ -54,6 +54,7 @@ function Hud({ view }: { view: PlayerView }) {
   const { muted, set } = useSettings();
   const wide = useLayout((s) => !s.l.portrait || s.l.w > 620);
   const roomy = useLayout((s) => s.l.w > 720);
+  const low = useLayout((s) => s.l.h < 500);
   const spacious = useLayout((s) => s.l.w > 1000);
   const open = useUi((s) => s.open);
   const us = teamOf(view.you);
@@ -74,10 +75,10 @@ function Hud({ view }: { view: PlayerView }) {
       {wide && <div className="center"><Trump view={view} /></div>}
       <div className="hud-side">
         {mode !== 'solo' && wide && (roomy || !good) && (
-          <span className={`net ${good ? '' : 'bad'}`} style={{ alignSelf: 'center' }}>{good ? <Wifi /> : <WifiOff />}{roomy && t(good ? 'online' : 'reconnecting')}</span>
+          <span className={`net ${good ? '' : 'bad'}`} style={{ alignSelf: 'center' }}>{good ? <Wifi /> : <WifiOff />}{roomy && !low && t(good ? 'online' : 'reconnecting')}</span>
         )}
-        {wide && <IconBtn label={t(muted ? 'unmute' : 'mute')} onClick={() => set({ muted: !muted })}>{muted ? <VolumeX /> : <Volume2 />}</IconBtn>}
-        {wide && <IconBtn label={t('settings')} onClick={() => open('settings')}><Cog /></IconBtn>}
+        {roomy && wide && <IconBtn label={t(muted ? 'unmute' : 'mute')} onClick={() => set({ muted: !muted })}>{muted ? <VolumeX /> : <Volume2 />}</IconBtn>}
+        {roomy && wide && <IconBtn label={t('settings')} onClick={() => open('settings')}><Cog /></IconBtn>}
         {mode === 'solo' ? <IconBtn label={t('pause')} onClick={() => open('menu')}><Pause /></IconBtn> : spacious
           ? <Btn size="small" aria-label={t('leaveRoom')} onClick={() => open('menu')}><LogOut className="flip" />{t('leave')}</Btn>
           : <IconBtn label={t('leaveRoom')} onClick={() => open('menu')}><LogOut className="flip" /></IconBtn>}
@@ -157,7 +158,7 @@ function Actions({ view }: { view: PlayerView }) {
   const { hints, reactions } = useSettings();
   const { overlay, open } = useUi();
   const place = l.portrait
-    ? l.badge.h > 0
+    ? l.beside
       ? { left: 8 + l.insets.left, bottom: Math.max(10, (l.insets.bottom - 46) / 2), gap: 5 }
       : { right: 8 + l.insets.right, top: l.h - l.insets.bottom - l.handH + 2 }
     : { right: 12 + l.insets.right, bottom: 12 + Math.max(l.insets.bottom, l.badge.h), flexDirection: 'column' as const };
@@ -199,8 +200,8 @@ function TrumpChoice({ flat }: { flat: boolean }) {
   }, []);
   if (!ready) return null;
   const spots = SYMBOL_ORDER.map((s, i) => ({ s, ...project(l, ...symbolSpot(l, i)) }));
-  const size = spots[0]!.scale * 1.5;
-  const head = Math.min(...spots.map((s) => s.y)) - size * 0.66;
+  const size = Math.max(46, spots[0]!.scale * (l.portrait ? 2.3 : 1.5));
+  const head = Math.min(...spots.map((s) => s.y)) - size * (l.squat ? 0.5 : 0.6);
   const foot = Math.max(...spots.map((s) => s.y)) + size * 0.5 + 26;
   const choose = (s: (typeof SYMBOL_ORDER)[number]) => (pick === s ? callTrump(s) : useGame.setState({ trumpPick: s }));
   return (

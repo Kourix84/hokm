@@ -7,6 +7,8 @@ room and send friends a link. No account, no server to run, no keys to set up.
 - Private rooms for 2, 3 or 4 people, with the computer in the remaining seats
 - Persian (right to left) and English, switchable at any time
 - Installable, with a 2D table for devices without 3D graphics
+- Starts with the best graphics the device may manage and steps down by itself if
+  the picture is not smooth. **Settings > Graphics** sets a fixed level instead
 
 ## Run it on your computer
 

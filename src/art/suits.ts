@@ -63,13 +63,10 @@ export interface SuitPalette {
   deep: string;
   light: string;
 }
-const RED: SuitPalette = { ink: '#a3182f', deep: '#741d35', light: '#d4576a' };
-const BLACK: SuitPalette = { ink: '#14181d', deep: '#0b0d10', light: '#4b5661' };
-export const suitPalette = (s: Suit, fourColour: boolean): SuitPalette => {
-  if (fourColour && s === 'D') return { ink: '#1257a8', deep: '#0c3a72', light: '#5b9bdf' };
-  if (fourColour && s === 'C') return { ink: '#0f6b3f', deep: '#08432a', light: '#4faf80' };
-  return s === 'H' || s === 'D' ? RED : BLACK;
-};
+/** Hokm is played with a French deck: spades and clubs are black, hearts and diamonds red. Nothing else. */
+const RED: SuitPalette = { ink: '#bf1029', deep: '#8e0c1f', light: '#dd7582' };
+const BLACK: SuitPalette = { ink: '#141414', deep: '#0a0a0a', light: '#707070' };
+export const suitPalette = (s: Suit): SuitPalette => (s === 'H' || s === 'D' ? RED : BLACK);
 
 export function fillSuit(ctx: CanvasRenderingContext2D, s: Suit, x: number, y: number, r: number, flip = false): void {
   ctx.save();

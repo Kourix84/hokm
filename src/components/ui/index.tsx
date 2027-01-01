@@ -218,9 +218,8 @@ export function ThemePicker({ value, onChange }: { value: ThemeId; onChange: (v:
 
 export const useFaceStyle = (): FaceStyle => {
   const big = useSettings((s) => s.bigSymbols);
-  const fourColour = useSettings((s) => s.colorBlind);
   const contrast = useSettings((s) => s.highContrast);
-  return { big, fourColour, contrast };
+  return { big, contrast };
 };
 export function CardImg({ card, className }: { card: Card; className?: string }) {
   const style = useFaceStyle();
@@ -228,10 +227,9 @@ export function CardImg({ card, className }: { card: Card; className?: string })
   return <img className={className} src={faceUrl(card, style)} alt={name(card)} draggable={false} />;
 }
 export function SuitIcon({ suit }: { suit: Suit }) {
-  const four = useSettings((s) => s.colorBlind);
   return (
     <svg viewBox="-1.05 -1.05 2.1 2.1" aria-hidden width="16" height="16">
-      <path d={suitSvgPath(suit)} fill={suitColor(suit, four)} />
+      <path d={suitSvgPath(suit)} fill={suitColor(suit)} />
     </svg>
   );
 }

@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { useSettings } from '@/stores/settingsStore';
+import { safeStorage } from '@/stores/storage';
+import { useUi } from '@/stores/uiStore';
 
 export type Level = 'low' | 'medium' | 'high' | 'ultra';
 const LEVELS: readonly Level[] = ['low', 'medium', 'high', 'ultra'];
@@ -25,9 +27,10 @@ export interface Budget {
 const ANY = { pixels: 16e6, rug: 2, phone: false } as const;
 const DESK: Record<Level, Omit<Budget, 'level'>> = {
   low: { ...ANY, dpr: 1, shadows: 0, face: 256, felt: 1024, rug: 1, dust: 0, confetti: 40, scenery: false, post: false, idleFps: 0 },
-  medium: { ...ANY, dpr: 1.5, shadows: 1024, face: 320, felt: 1024, dust: 24, confetti: 80, scenery: true, post: false, idleFps: 15 },
-  high: { ...ANY, dpr: 2, shadows: 2048, face: 400, felt: 2048, dust: 60, confetti: 140, scenery: true, post: false, idleFps: 30 },
-  ultra: { ...ANY, dpr: 2.5, shadows: 4096, face: 512, felt: 2048, dust: 110, confetti: 200, scenery: true, post: true, idleFps: 60 },
+  medium: { ...ANY, dpr: 1.5, shadows: 1024, face: 320, felt: 1024, dust: 24, confetti: 80, scenery: true, post: false, idleFps: 30 },
+  // Same textures as Ultra, so stepping down between the two only drops the glow and some shadow detail.
+  high: { ...ANY, dpr: 2, shadows: 2048, face: 512, felt: 2048, dust: 110, confetti: 280, scenery: true, post: false, idleFps: 60 },
+  ultra: { ...ANY, dpr: 2.5, shadows: 4096, face: 512, felt: 2048, dust: 110, confetti: 280, scenery: true, post: true, idleFps: 60 },
 };
 /**
  * A phone is held close and has three pixels where a monitor has one, so sharpness is what
@@ -36,8 +39,8 @@ const DESK: Record<Level, Omit<Budget, 'level'>> = {
 const HAND: Record<Level, Omit<Budget, 'level'>> = {
   low: { dpr: 2, pixels: 2.2e6, shadows: 0, face: 256, felt: 1024, rug: 1, dust: 0, confetti: 40, scenery: true, post: false, idleFps: 0, phone: true },
   medium: { dpr: 2.6, pixels: 3.4e6, shadows: 1024, face: 320, felt: 1536, rug: 2, dust: 0, confetti: 80, scenery: true, post: false, idleFps: 0, phone: true },
-  high: { dpr: 3, pixels: 5e6, shadows: 2048, face: 400, felt: 2048, rug: 2, dust: 24, confetti: 120, scenery: true, post: false, idleFps: 15, phone: false },
-  ultra: { dpr: 3, pixels: 7e6, shadows: 2048, face: 512, felt: 2048, rug: 2, dust: 60, confetti: 160, scenery: true, post: true, idleFps: 30, phone: false },
+  high: { dpr: 3, pixels: 5e6, shadows: 2048, face: 400, felt: 2048, rug: 2, dust: 24, confetti: 130, scenery: true, post: false, idleFps: 30, phone: false },
+  ultra: { dpr: 3, pixels: 7e6, shadows: 2048, face: 512, felt: 2048, rug: 2, dust: 60, confetti: 180, scenery: true, post: true, idleFps: 60, phone: false },
 };
 export const handheld = (): boolean => matchMedia('(pointer: coarse)').matches;
 
@@ -46,7 +49,20 @@ export function sharpness(b: Budget, w: number, h: number, device: number, ease 
   return Math.max(1, Math.min(device, b.dpr * ease, Math.sqrt(b.pixels / Math.max(1, w * h))));
 }
 
-/** First guess from what the device tells us; the frame monitor corrects it later. */
+const MEMORY = 'hokm:level';
+/** A level this device could not keep up with is not tried again for three days. */
+function remembered(): Level {
+  try {
+    const { level, at } = JSON.parse(safeStorage.getItem(MEMORY) ?? '') as { level: Level; at: number };
+    if (LEVELS.includes(level) && Date.now() - at < 3 * 864e5) return level;
+  } catch {
+    /* nothing remembered */
+  }
+  return 'ultra';
+}
+const lower = (a: Level, b: Level): Level => (LEVELS.indexOf(a) < LEVELS.indexOf(b) ? a : b);
+
+/** Starts as high as the device may manage. The frame monitor steps down if that was too much. */
 export function guessLevel(): Level {
   const cores = navigator.hardwareConcurrency ?? 4;
   const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 4;
@@ -64,9 +80,11 @@ export function guessLevel(): Level {
     return 'low';
   }
   // Safari tells neither memory nor the true number of cores, but iPhones draw fast.
-  if (handheld()) return /apple/i.test(gpu) || (cores >= 6 && memory >= 4) ? 'medium' : 'low';
+  // On phones Ultra only adds a glow that costs half the frame, so High is the top there.
+  if (handheld()) return lower(/apple/i.test(gpu) || (cores >= 6 && memory >= 4) ? 'high' : 'medium', remembered());
   if (cores <= 4 && memory <= 3) return 'low';
-  return cores >= 8 && !/intel.*(hd|uhd) graphics/i.test(gpu) ? 'high' : 'medium';
+  // Built-in Intel chips manage Ultra only now and then, and High looks almost the same.
+  return lower(cores < 6 || /intel.*(hd|uhd) graphics/i.test(gpu) ? 'high' : 'ultra', remembered());
 }
 
 interface Auto {
@@ -86,25 +104,34 @@ export function useBudget(): Budget {
   return { level, ...(handheld() && !software ? HAND : DESK)[level] };
 }
 
-/** Steps the automatic level down after a sustained run of slow frames. */
+/**
+ * Steps the automatic level down when the picture averages too few frames for a few seconds.
+ * An average, because a graphics chip under pressure often delivers fast and slow frames in turn.
+ */
 export function makeMonitor() {
-  let slow = 0;
-  let seen = 0;
-  return (dt: number) => {
+  let skip = 1.5;
+  let time = 0;
+  let frames = 0;
+  /** `full`: this frame was wanted as soon as possible, not at the lower rate of a resting table. */
+  return (dt: number, full: boolean) => {
     // Gaps longer than a quarter second are idling or a hidden tab, not slow drawing.
-    if (useSettings.getState().quality !== 'auto' || dt > 0.25 || dt <= 0) return;
-    seen++;
-    if (seen < 60) return;
+    if (!full || !useUi.getState().loaded || useSettings.getState().quality !== 'auto' || dt > 0.25 || dt <= 0) return;
+    // Right after a change the chip is still busy preparing it.
+    if (skip > 0) return void (skip -= dt);
+    time += dt;
+    frames++;
+    if (time < 3) return;
+    const level = useAutoLevel.getState().level ?? 'medium';
     // Battery savers hold phones at 30 frames a second. That is steady, not slow.
-    slow = dt > 1 / (handheld() ? 26 : 32) ? slow + 1 : Math.max(0, slow - 2);
-    if (slow > 45) {
-      slow = 0;
-      seen = 0;
-      const { level } = useAutoLevel.getState();
-      const i = LEVELS.indexOf(level ?? 'medium');
-      if (i > 0) useAutoLevel.setState({ level: LEVELS[i - 1]! });
-      else if (handheld()) useAutoLevel.setState({ ease: 0.75 });
-    }
+    const slow = frames / time < (handheld() ? 26 : level === 'ultra' ? 42 : 33);
+    time = frames = 0;
+    if (!slow) return;
+    skip = 1.5;
+    const i = LEVELS.indexOf(level);
+    if (i > 0) {
+      useAutoLevel.setState({ level: LEVELS[i - 1]! });
+      safeStorage.setItem(MEMORY, JSON.stringify({ level: LEVELS[i - 1], at: Date.now() }));
+    } else if (handheld()) useAutoLevel.setState({ ease: 0.75 });
   };
 }
 

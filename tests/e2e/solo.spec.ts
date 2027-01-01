@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { move, playOut, scores, startSolo, untilTurn, visit } from './helpers';
 
-test('first visit: welcome, profile, then a whole Solo match to the results', async ({ browser }) => {
+test('first visit: straight to the menu, profile, then a whole Solo match to the results', async ({ browser }) => {
   const p = await visit(browser, { name: null, settings: { pace: 'instant', target: 3, confirm: false } });
-  await expect(p.getByRole('heading', { name: 'Take a seat' })).toBeVisible();
+  await expect(p.getByRole('button', { name: 'Play Solo' })).toBeVisible();
+  await expect(p.getByRole('dialog')).toHaveCount(0);
+  await p.locator('.whoami').click();
   await p.locator('input.text').fill('Parisa');
   await p.getByRole('radio', { name: 'Rooster' }).click();
-  await p.getByRole('button', { name: 'Sit down' }).click();
+  await p.getByRole('button', { name: 'Done' }).click();
   await expect(p.locator('.whoami')).toContainText('Parisa');
   await startSolo(p);
   await playOut([p]);

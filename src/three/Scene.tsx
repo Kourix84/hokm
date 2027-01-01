@@ -7,20 +7,23 @@ import { useGame } from '@/stores/gameStore';
 import { useSettings } from '@/stores/settingsStore';
 import { useUi } from '@/stores/uiStore';
 import { useLayout } from '@/table/useLayout';
+import { bootDone, bootStep } from '@/boot';
+import { Ambience } from './Ambience';
 import { CameraRig } from './CameraRig';
 import { CardField } from './cardField';
 import { Celebrations } from './Celebrations';
 import { Courtyard } from './Courtyard';
 import { pulse } from './fx';
 import { Medallions } from './Medallions';
-import { startPump, takeStale, wake } from './pump';
-import { guessLevel, makeMonitor, sharpness, useAutoLevel, useBudget, type Budget } from './quality';
+import { busy, startPump, takeStale, wake } from './pump';
+import { guessLevel, handheld, makeMonitor, sharpness, useAutoLevel, useBudget, type Budget } from './quality';
 import { Table } from './Table';
 import { CardSkins, frameTexture } from './textures';
 import { THEMES, type TableTheme } from './theme';
 import { TrumpSymbols } from './TrumpSymbols';
 
 const Post = lazy(() => import('./Post'));
+bootStep(0.6);
 
 /** The single 3D canvas, alive from the menu to the last trick. */
 export default function Scene() {
@@ -55,7 +58,7 @@ export default function Scene() {
       <CameraRig l={l} />
       <Lights theme={theme} budget={budget} />
       <Suspense fallback={null}>
-        <Environment resolution={128} frames={1} key={themeId}>
+        <Environment resolution={budget.phone || budget.level === 'low' ? 128 : 256} frames={1} key={themeId}>
           <Lightformer intensity={2.4} color={theme.key} position={[0, 7, 0]} rotation-x={Math.PI / 2} scale={[9, 5, 1]} />
           <Lightformer intensity={3} color={theme.lantern} position={[-8, 3, -5]} scale={[2, 4, 1]} />
           <Lightformer intensity={2.4} color={theme.lantern} position={[8, 3, -5]} scale={[2, 4, 1]} />
@@ -65,12 +68,13 @@ export default function Scene() {
       <Table l={l} theme={theme} budget={budget} />
       <Courtyard l={l} theme={theme} budget={budget} />
       <Medallions l={l} theme={theme} />
+      <Ambience l={l} budget={budget} />
       <Cards budget={budget} />
       <TrumpSymbols l={l} />
       <Celebrations l={l} theme={theme} budget={budget} />
       {budget.post && (
         <Suspense fallback={null}>
-          <Post />
+          <Post shade={!handheld()} />
         </Suspense>
       )}
     </Canvas>
@@ -82,17 +86,19 @@ function Pump({ budget }: { budget: Budget }) {
   const fps = useRef(budget.idleFps);
   fps.current = budget.idleFps;
   const monitor = useMemo(makeMonitor, []);
+  const resting = () => {
+    const { screen } = useUi.getState();
+    return screen === 'game' || screen === 'lobby' ? fps.current : fps.current === 0 ? 30 : 60;
+  };
   useEffect(() => {
     wake(1500);
     // In the menu the camera drifts, so it always gets a smooth rate.
-    return startPump(invalidate, () => {
-      const { screen } = useUi.getState();
-      return screen === 'game' || screen === 'lobby' ? fps.current : fps.current === 0 ? 30 : 60;
-    });
+    return startPump(invalidate, resting);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invalidate]);
   useEffect(() => wake(600), [budget.level, budget.shadows]);
   useFrame(({ gl }, dt) => {
-    monitor(dt);
+    monitor(dt, busy() || resting() >= 60);
     // Shadows are half of the work, and most frames only move a light or the camera.
     if (takeStale()) gl.shadowMap.needsUpdate = true;
   }, -1);
@@ -147,10 +153,17 @@ function Cards({ budget }: { budget: Budget }) {
   useEffect(() => {
     const configure = () => {
       const s = useSettings.getState();
-      skins.configure({ big: s.bigSymbols, fourColour: s.colorBlind, contrast: s.highContrast }, s.back, budget.face);
+      skins.configure({ big: s.bigSymbols, contrast: s.highContrast }, s.back, budget.face);
     };
     configure();
-    const stopWarm = skins.warm(gl);
+    // While the loading screen is up every face is painted at once, so nothing stutters later.
+    const stopWarm = skins.warm(gl, !useUi.getState().loaded, (share) => {
+      bootStep(0.65 + share * 0.3);
+      if (share < 1) return;
+      wake(400);
+      // Two frames later the finished picture is on the screen.
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(bootDone, 60)));
+    });
     const sync = () => field.sync(useLayout.getState().l);
     sync();
     let queued = false;
@@ -171,7 +184,7 @@ function Cards({ budget }: { budget: Budget }) {
       }),
       useLayout.subscribe(later),
       useSettings.subscribe((a, b) => {
-        if (a.bigSymbols !== b.bigSymbols || a.colorBlind !== b.colorBlind || a.highContrast !== b.highContrast || a.back !== b.back) configure();
+        if (a.bigSymbols !== b.bigSymbols || a.highContrast !== b.highContrast || a.back !== b.back) configure();
         if (a.sort !== b.sort || a.highlight !== b.highlight) later();
       }),
     ];

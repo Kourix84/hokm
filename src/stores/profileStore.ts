@@ -6,9 +6,7 @@ import { jsonStorage } from './storage';
 interface Profile {
   name: string;
   avatar: AvatarId;
-  /** False until the welcome screen has been completed once. */
-  seated: boolean;
-  set: (p: Partial<Pick<Profile, 'name' | 'avatar' | 'seated'>>) => void;
+  set: (p: Partial<Pick<Profile, 'name' | 'avatar'>>) => void;
 }
 
 /** Avatars from before the poster redesign, so a saved profile keeps a matching face. */
@@ -17,16 +15,16 @@ const RENAMED: Record<string, AvatarId> = {
 };
 
 export const useProfile = create<Profile>()(
-  persist((set) => ({ name: '', avatar: 'lion', seated: false, set: (p) => set(p) }), {
+  persist((set) => ({ name: '', avatar: 'lion', set: (p) => set(p) }), {
     name: 'hokm:profile',
     version: 1,
     storage: jsonStorage,
-    partialize: ({ name, avatar, seated }) => ({ name, avatar, seated }),
+    partialize: ({ name, avatar }) => ({ name, avatar }),
     merge: (saved, current) => {
       const p = (saved ?? {}) as Partial<Profile>;
       const name = typeof p.name === 'string' ? p.name.slice(0, 16) : '';
       const avatar = RENAMED[p.avatar as string] ?? p.avatar!;
-      return { ...current, name, avatar: AVATAR_IDS.includes(avatar) ? avatar : current.avatar, seated: p.seated === true && name.trim() !== '' };
+      return { ...current, name, avatar: AVATAR_IDS.includes(avatar) ? avatar : current.avatar };
     },
   }),
 );
