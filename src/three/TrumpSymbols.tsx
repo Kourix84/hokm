@@ -5,7 +5,7 @@ import { SUITS, type Suit } from '@/game';
 import { speed } from '@/session/effects';
 import { T } from '@/session/timing';
 import { useGame } from '@/stores/gameStore';
-import { effectiveAnim, useSettings } from '@/stores/settingsStore';
+import { effectiveAnim } from '@/stores/settingsStore';
 import type { Layout } from '@/table/layout';
 import { SYMBOL_ORDER, symbolSpot } from '@/table/symbols';
 import { pulse } from './fx';
@@ -13,14 +13,13 @@ import { makeSuitGeometry } from './geometry';
 import { timeline, moved, wake } from './pump';
 import { glowTexture } from './textures';
 
-const symbolScale = (l: Layout) => (l.portrait ? 0.62 : 0.58);
+const symbolScale = (l: Layout) => (l.portrait ? 0.88 : 0.58);
 
 export function TrumpSymbols({ l }: { l: Layout }) {
   const phase = useGame((s) => s.view?.phase);
   const trump = useGame((s) => s.view?.trump ?? null);
   const mine = useGame((s) => !!s.view && s.view.hakem === s.view.you);
   const handKey = useGame((s) => `${s.view?.matchId}:${s.view?.handNo}`);
-  const four = useSettings((s) => s.colorBlind);
   const [stage, setStage] = useState<null | 'rise' | 'stamp'>(null);
   const refs = useRef<Partial<Record<Suit, Group>>>({});
   const halos = useRef<Partial<Record<Suit, MeshBasicMaterial>>>({});
@@ -30,9 +29,9 @@ export function TrumpSymbols({ l }: { l: Layout }) {
   const mats = useMemo(() => {
     const enamel = (color: string) => new MeshPhysicalMaterial({ color, roughness: 0.2, metalness: 0.15, clearcoat: 1, clearcoatRoughness: 0.12, emissive: color, emissiveIntensity: 0.22 });
     const gold = new MeshStandardMaterial({ color: '#e0b566', metalness: 1, roughness: 0.24 });
-    const face = { S: enamel('#1d2733'), H: enamel('#b01c36'), C: enamel(four ? '#0f7a48' : '#1d2733'), D: enamel(four ? '#1a63ba' : '#b01c36') };
+    const face = { S: enamel('#171717'), H: enamel('#bf1029'), C: enamel('#171717'), D: enamel('#bf1029') };
     return Object.fromEntries(SUITS.map((s) => [s, [face[s], gold]])) as Record<Suit, [MeshPhysicalMaterial, MeshStandardMaterial]>;
-  }, [four]);
+  }, []);
 
   // Rise out of the table once the five cards have landed.
   useEffect(() => {

@@ -9,7 +9,7 @@ import { useSettings } from '@/stores/settingsStore';
 import { titleOf, useStats } from '@/stores/statisticsStore';
 import { useUi, type Screen } from '@/stores/uiStore';
 import { Avatar, Btn, IconBtn } from '../ui';
-import { askInstall, isInstalled, usePwa } from './pwa';
+import { askInstall, isInstalled, toggleFullscreen, usePwa } from './pwa';
 
 const LINKS = [
   ['howto', 'howToPlay', BookOpen],
@@ -22,13 +22,14 @@ export function MainMenu() {
   const { t } = useT();
   const go = useUi((s) => s.go);
   const introDone = useUi((s) => s.introDone);
+  const loaded = useUi((s) => s.loaded);
   const update = usePwa((s) => s.update);
   const saved = useMemo(loadSolo, []);
   const open = (s: Screen) => {
     sound('navigate');
     go(s);
   };
-  const item = (i: number) => ({ initial: { opacity: 0, y: 12 }, animate: { opacity: 1, y: 0 }, transition: { delay: introDone ? 0 : 0.25 + i * 0.07, duration: 0.35 } });
+  const item = (i: number) => ({ initial: { opacity: 0, y: 12 }, animate: loaded ? { opacity: 1, y: 0 } : { opacity: 0, y: 12 }, transition: { delay: introDone ? 0 : 0.25 + i * 0.07, duration: 0.35 } });
 
   return (
     <div className="menu">
@@ -60,7 +61,7 @@ export function MainMenu() {
         )}
       </main>
       <TopBar />
-      {!introDone && (
+      {loaded && !introDone && (
         <button type="button" className="btn small skip-intro" onClick={() => useUi.getState().set({ introDone: true })}>{t('skipIntro')}</button>
       )}
     </div>
@@ -91,11 +92,11 @@ function TopBar() {
           {title && <motion.small initial={{ opacity: 0 }} animate={{ opacity: 1 }}>{t(`ach_${title}`)}</motion.small>}
         </span>
       </button>
-      {!isInstalled() && <IconBtn label={t('install')} onClick={() => void askInstall()}><Download /></IconBtn>}
+      {!isInstalled() && <IconBtn className="extra" label={t('install')} onClick={() => void askInstall()}><Download /></IconBtn>}
       {document.fullscreenEnabled && (
-        <IconBtn label={t('fullscreen')} onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined)}><Maximize /></IconBtn>
+        <IconBtn className="extra" label={t('fullscreen')} onClick={toggleFullscreen}><Maximize /></IconBtn>
       )}
-      <IconBtn label={t(musicOn ? 'musicOff' : 'musicOn')} aria-pressed={musicOn} style={musicOn ? undefined : { opacity: 0.5 }} onClick={() => set({ musicOn: !musicOn })}><Music /></IconBtn>
+      <IconBtn className="extra" label={t(musicOn ? 'musicOff' : 'musicOn')} aria-pressed={musicOn} style={musicOn ? undefined : { opacity: 0.5 }} onClick={() => set({ musicOn: !musicOn })}><Music /></IconBtn>
       <IconBtn label={t(muted ? 'unmute' : 'mute')} aria-pressed={!muted} onClick={() => set({ muted: !muted })}>{muted ? <VolumeX /> : <Volume2 />}</IconBtn>
       <LangSwitch />
     </div>

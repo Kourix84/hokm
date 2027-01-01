@@ -19,7 +19,7 @@ export function canvasTexture(w: number, h: number, paint: (ctx: Ctx) => void, s
   if (ctx) paint(ctx);
   const t = new CanvasTexture(canvas);
   if (srgb) t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   t.minFilter = LinearMipmapLinearFilter;
   t.magFilter = LinearFilter;
   return t;
@@ -60,7 +60,7 @@ export class CardSkins {
     }
     wake();
   }
-  private style: FaceStyle = { big: false, fourColour: false, contrast: false };
+  private style: FaceStyle = { big: false, contrast: false };
   private width = 320;
 
   private paint(card: Card): Texture {
@@ -77,16 +77,18 @@ export class CardSkins {
     return m;
   }
 
-  /** Paints and uploads every face during idle time, so dealing never stutters. */
-  warm(gl: WebGLRenderer): () => void {
+  /** Paints and uploads every face during idle time, or right away in a `hurry`, so dealing never stutters. */
+  warm(gl: WebGLRenderer, hurry = false, progress?: (share: number) => void): () => void {
     const todo = createDeck();
+    const all = todo.length;
     let live = true;
-    const idle = (fn: () => void) => ('requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 40));
+    const idle = (fn: () => void) => (hurry ? setTimeout(fn, 0) : 'requestIdleCallback' in window ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 40));
     const step = () => {
       const card = todo.pop();
       if (!live || !card) return;
       const m = this.face(card);
       if (m.map) gl.initTexture(m.map);
+      progress?.(1 - todo.length / all);
       idle(step);
     };
     idle(step);

@@ -6,15 +6,15 @@ import { GameScreen } from './components/game/GameScreen';
 import { NetGuard, Overlays } from './components/game/Overlays';
 import { Lobby } from './components/lobby/Lobby';
 import { MainMenu } from './components/menus/MainMenu';
-import { Customize, HowTo, Settings, Statistics, Welcome } from './components/menus/Pages';
+import { Customize, HowTo, Settings, Statistics } from './components/menus/Pages';
 import { CreateRoom, JoinRoom, SoloSetup } from './components/menus/Setup';
 import { Toasts } from './components/ui';
 import { useT } from './i18n';
 import { leave, setPaused } from './session/controller';
 import { useGame } from './stores/gameStore';
-import { useProfile } from './stores/profileStore';
 import { effectiveAnim, useSettings } from './stores/settingsStore';
 import { useUi } from './stores/uiStore';
+import { bootDone } from './boot';
 import { wake } from './three/pump';
 
 const Scene = lazy(() => import('./three/Scene'));
@@ -28,10 +28,14 @@ export function App() {
   const quality = useSettings((s) => s.quality);
   const contrast = useSettings((s) => s.highContrast);
   const anim = useSettings((s) => effectiveAnim(s.anim));
-  const seated = useProfile((s) => s.seated);
   const mode = useGame((s) => s.mode);
   const announcement = useGame((s) => s.announcement);
   const flat = quality === 'flat' || lost !== null;
+
+  // The 3D scene reports by itself when it is ready; the 2D table is ready at once.
+  useEffect(() => {
+    if (flat) bootDone();
+  }, [flat]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -75,12 +79,12 @@ export function App() {
               <Suspense fallback={null}><Scene /></Suspense>
             </Boundary>
           )}
-          {screen === 'menu' && (seated ? <MainMenu /> : <Welcome />)}
+          {screen === 'menu' && <MainMenu />}
           {screen === 'solo' && <SoloSetup />}
           {screen === 'create' && <CreateRoom />}
           {screen === 'join' && <JoinRoom />}
-          {screen === 'howto' && <HowTo />}
           {screen === 'stats' && <Statistics />}
+          {screen === 'howto' && <HowTo />}
           {screen === 'customize' && <Customize />}
           {screen === 'settings' && <Settings onClose={toMenu} />}
           {screen === 'lobby' && <Lobby flat={flat} />}

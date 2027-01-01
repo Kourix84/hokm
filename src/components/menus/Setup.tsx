@@ -60,6 +60,8 @@ export function CreateRoom() {
   const [cfg, setCfg] = useState<RoomConfig>({ ...DEFAULT_CONFIG, theme, difficulty, target });
   const [together, setTogether] = useState(true);
   const [aiSeat, setAiSeat] = useState<Seat>(1);
+  // Friends see who invites them, so a host without a name is asked for one here.
+  const [unnamed] = useState(() => !useProfile.getState().name.trim());
   const hosting = useGame((s) => s.hosting);
   const error = useGame((s) => s.hostError);
   const up = (p: Partial<RoomConfig>) => setCfg((c) => ({ ...c, ...p }));
@@ -75,6 +77,7 @@ export function CreateRoom() {
           <p className="note">{t(`e_${error}_d` as Key)}</p>
         </div>
       )}
+      {unnamed && <NameField />}
       <Choice label={t('howMany')} className="table-pick" value={cfg.humans} onChange={(humans) => up({ humans })}
         options={([2, 3, 4] as const).map((n) => ({ value: n, label: <><SeatMap seats={layout(n)} />{t(`players${n}`)}</>, info: t(`players${n}Info`) }))} />
       {cfg.humans === 2 && (
@@ -122,7 +125,6 @@ export function JoinRoom() {
   };
   const sit = () => {
     if (!name.trim()) return setNeedName(true);
-    set({ seated: true });
     setSitting(true);
     sitDown();
   };

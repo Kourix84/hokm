@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react';
+import { bootDone } from '@/boot';
 import { tNow } from '@/i18n';
 import { clearSolo, leave } from '@/session/controller';
 
@@ -10,7 +11,8 @@ export class Boundary extends Component<{ children: ReactNode; onError?: () => v
   }
   override componentDidCatch(error: unknown) {
     console.error(error);
-    this.props.onError?.();
+    if (this.props.onError) this.props.onError();
+    else bootDone();
   }
   override render() {
     if (!this.state.failed) return this.props.children;

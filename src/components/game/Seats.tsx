@@ -63,6 +63,7 @@ export function Seats({ l }: { l: Layout }) {
   const clock = useClock();
   const online = useGame((s) => s.mode !== 'solo');
   if (!view) return null;
+  const mine = medalAt(l, 0);
   const acting = view.phase === 'playing' || view.phase === 'chooseTrump';
   return (
     <>
@@ -72,11 +73,16 @@ export function Seats({ l }: { l: Layout }) {
         const turn = acting && view.turn === s.seat;
         const known = view.phase !== 'hakemDraw';
         // In landscape and on very short phones the top plate sits beside its medallion, clear of the score.
-        const side = rel === 0 || (rel === 2 && (!l.portrait || l.h < 660));
+        const side = rel === 0 || (rel === 2 && (!l.portrait || l.squat));
         // Width taken by the buttons and, in a room, the connection status in the corner.
-        const corner = online ? (l.w > 720 ? 290 : 195) : 168;
+        const corner = l.w > 720 ? (online ? (l.h < 500 ? 208 : 290) : 168) : online ? 104 : 66;
+        // Lying down, the small buttons stand along the right edge.
+        const edge = rel === 1 && !l.portrait ? 68 + l.insets.right : 5;
         // Space from the inner edge of a side medallion to the edge of the screen.
-        const room = m.r + Math.min(m.x, l.w - m.x);
+        const room = m.r + (rel === 1 ? l.w - edge - m.x : m.x - edge);
+        const hang = room > 120;
+        // On a small table the side plates stay above our own.
+        const under = Math.min(m.y + m.r + 26, mine.y - 60);
         const style =
           side
             ? { left: m.x + m.r + 8, top: m.y, maxWidth: Math.min(170, l.w - (m.x + m.r + 8) - (rel === 2 && !l.portrait ? corner : 8)) }
@@ -84,13 +90,15 @@ export function Seats({ l }: { l: Layout }) {
               ? { left: m.x, bottom: l.h - m.y + m.r + 4 }
               : // Beside the table the plate hangs outwards, on phones it slides below the cards.
                 {
-                  top: m.y + m.r + (l.portrait ? 26 : 5),
+                  top: l.portrait ? under : m.y + m.r + 5,
                   transform: 'none',
-                  maxWidth: Math.min(170, room > 125 ? room - 5 : l.w / 2 - 8),
-                  ...((rel === 1) === room > 125 ? { left: rel === 1 ? m.x - m.r : 5 } : { right: rel === 1 ? 5 : l.w - m.x - m.r }),
+                  maxWidth: Math.min(170, hang ? room : l.w / 2 - 8),
+                  ...((rel === 1) === hang ? { left: rel === 1 ? m.x - m.r : edge } : { right: rel === 1 ? edge : l.w - m.x - m.r }),
                 };
+        // Upright, the four suits need the space next to the side players while you choose trump.
+        const aside = rel % 2 === 1 && l.portrait && view.phase === 'chooseTrump' && view.hakem === you;
         return (
-          <div key={s.seat} data-seat={rel} className={`plate ${s.seat % 2 === you % 2 ? 'us' : 'them'} ${side ? 'side' : ''} ${turn ? 'turn' : ''}`} style={style}>
+          <div key={s.seat} data-seat={rel} className={`plate ${aside ? 'aside' : ''} ${s.seat % 2 === you % 2 ? 'us' : 'them'} ${side ? 'side' : ''} ${turn ? 'turn' : ''}`} style={style}>
             <div className="name">
               <i className={`team t${s.seat % 2 === you % 2 ? 0 : 1}`} aria-hidden />
               <bdi>{nameOf(s)}</bdi>

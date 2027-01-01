@@ -25,6 +25,8 @@ interface Seg extends Pose {
   delay: number;
   dur: number;
   arc: number;
+  /** Extra turn in flight, gone again on landing. */
+  spin: number;
   soft: boolean;
   onEnd?: () => void;
 }
@@ -56,6 +58,7 @@ const lying = (rotY: number, up: boolean): Quaternion => {
   const q = new Quaternion().setFromAxisAngle(Y, rotY).multiply(LIE);
   return up ? q : q.multiply(TURN);
 };
+const twist = new Quaternion();
 const NORMAL = new Color('#efefef');
 const DIM = new Color('#7f7f7f');
 
@@ -143,13 +146,13 @@ export class CardField {
   }
 
   /** Queues a flight that starts `at` ms from now, or as soon as earlier flights are done. */
-  private fly(b: Body, pose: Pose, dur: number, o: { at?: number; arc?: number; soft?: boolean; fresh?: boolean; onEnd?: () => void } = {}): void {
+  private fly(b: Body, pose: Pose, dur: number, o: { at?: number; arc?: number; spin?: number; soft?: boolean; fresh?: boolean; onEnd?: () => void } = {}): void {
     if (o.fresh) {
       b.queue = [];
       b.t = 0;
     }
     const start = Math.max(b.t, o.at ?? 0);
-    b.queue.push({ ...pose, delay: start - b.t, dur: Math.max(1, dur), arc: o.arc ?? 0, soft: o.soft ?? false, ...(o.onEnd ? { onEnd: o.onEnd } : {}) });
+    b.queue.push({ ...pose, delay: start - b.t, dur: Math.max(1, dur), arc: o.arc ?? 0, spin: o.spin ?? 0, soft: o.soft ?? false, ...(o.onEnd ? { onEnd: o.onEnd } : {}) });
     b.t = start + dur;
     wake(b.t + 150);
   }
@@ -218,6 +221,7 @@ export class CardField {
         b.mesh.position.lerpVectors(b.fp, s.p, k);
         if (s.arc) b.mesh.position.y += Math.sin(Math.min(1, k * 1.04) * Math.PI) * s.arc;
         b.mesh.quaternion.slerpQuaternions(b.fq, s.q, k);
+        if (s.spin) b.mesh.quaternion.premultiply(twist.setFromAxisAngle(Y, Math.sin(k * Math.PI) * s.spin));
         b.mesh.scale.setScalar(b.fs + (s.s - b.fs) * k);
         if (t >= 1) {
           b.queue.shift();
@@ -318,6 +322,7 @@ export class CardField {
           pose = this.trickPose(l, rel(play.seat), w.idx, false);
           dur = 290 * Math.min(1, f + 0.15);
           opt.arc = rel(play.seat) === 0 ? 0.25 : 0.85;
+          if (effectiveAnim() === 'full') opt.spin = rel(play.seat) === 0 ? 0.22 : 0.75;
           if (moved && !jump) {
             this.fly(b, pose, dur, { ...opt, fresh: true });
             if (won) this.fly(b, this.trickPose(l, rel(play.seat), 5, true), 180 * f, { at: 760 * f, soft: true });

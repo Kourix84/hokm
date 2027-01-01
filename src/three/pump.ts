@@ -33,6 +33,9 @@ export function timeline(vars: gsap.TimelineVars = {}): gsap.core.Timeline {
   } });
 }
 
+/** Whether something is moving, so frames are wanted as fast as the screen shows them. */
+export const busy = (): boolean => performance.now() < busyUntil;
+
 export function startPump(invalidate: () => void, idleFps: () => number): () => void {
   const me = ++running;
   let last = 0;

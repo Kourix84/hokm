@@ -1,4 +1,4 @@
-import { Accessibility, Gamepad2, Monitor, Settings as Cog, Volume2 } from 'lucide-react';
+import { Accessibility, Download, Gamepad2, Maximize, Monitor, Settings as Cog, Volume2 } from 'lucide-react';
 import { animate } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { SUITS, type Card } from '@/game';
@@ -10,28 +10,10 @@ import { systemReducedMotion, useSettings, type AnimMode, type Lang, type Qualit
 import { ACHIEVEMENTS, progress, useStats, type AchievementId } from '@/stores/statisticsStore';
 import { useUi } from '@/stores/uiStore';
 import { Ask, AvatarPicker, BackPicker, Btn, CardImg, Choice, Sheet, Slider, SuitIcon, ThemePicker, Toggle } from '../ui';
-import { LangSwitch } from './MainMenu';
-import { isIos } from './pwa';
+import { askInstall, isInstalled, isIos, toggleFullscreen } from './pwa';
 import { NameField, useOptions } from './Setup';
 
 const toMenu = () => useUi.getState().go('menu');
-
-/** First visit: one screen, sensible defaults, no account. */
-export function Welcome() {
-  const { t } = useT();
-  const { avatar, set } = useProfile();
-  const s = useSettings();
-  const done = () => set({ seated: true, name: useProfile.getState().name.trim() || t('defaultName') });
-  return (
-    <Sheet title={t('welcome')} foot={<><span style={{ marginInlineEnd: 'auto' }}><LangSwitch /></span><Btn kind="primary" onClick={done}>{t('letsPlay')}</Btn></>}>
-      <p className="note">{t('welcomeSub')}</p>
-      <NameField onDone={done} />
-      <AvatarPicker value={avatar} onChange={(a) => set({ avatar: a })} />
-      <ThemePicker value={s.theme} onChange={(theme) => s.set({ theme })} />
-      <BackPicker value={s.back} onChange={(back) => s.set({ back })} />
-    </Sheet>
-  );
-}
 
 export function Customize() {
   const { t } = useT();
@@ -122,7 +104,7 @@ export function Statistics() {
   const fig = (k: Key, v: number) => <div className="figure" key={k}><Count to={v} /><span>{t(k)}</span></div>;
   return (
     <Sheet title={t('statistics')} size="wide" back onClose={toMenu} foot={s.matches + s.hands > 0 ? <Btn kind="danger" size="small" onClick={() => setAsking(true)}>{t('resetStats')}</Btn> : undefined}>
-      {s.matches + s.hands === 0 && <p className="note">{t('noStats')}</p>}
+      {s.matches + s.hands === 0 ? <p className="note">{t('noStats')}</p> : <>
       <div className="two">
         <div>
           <div className="figure"><Count to={s.matches ? (s.wins / s.matches) * 100 : 0} text={(x) => `${n(Math.round(x))}${lang === 'fa' ? '٪' : '%'}`} /><span>{t('winRate')}</span></div>
@@ -147,6 +129,7 @@ export function Statistics() {
         <div className="figure"><b>{s.trumps[favourite] ? t(favourite) : '–'}</b><span>{t('favTrump')}</span></div>
         <div className="figure"><b className="num" dir="ltr">{formatDuration(s.playMs, lang)}</b><span>{t('playTime')}</span></div>
       </div>
+      </>}
       <section>
         <h3 style={{ marginBottom: '.8rem' }}>{t('achievements')}</h3>
         <div className="achs">
@@ -198,6 +181,13 @@ export function Settings({ onClose, dim }: { onClose: () => void; dim?: boolean 
         </nav>
         <div className="settings-page" role="tabpanel">
           {tab === 'general' && <>
+            {/* On phones these two live here, to keep the menu free of small buttons. */}
+            {mode === null && (!isInstalled() || document.fullscreenEnabled) && (
+              <div className="app-tools">
+                {!isInstalled() && <Btn size="small" onClick={() => void askInstall()}><Download />{t('install')}</Btn>}
+                {document.fullscreenEnabled && <Btn size="small" onClick={toggleFullscreen}><Maximize />{t('fullscreen')}</Btn>}
+              </div>
+            )}
             <Choice<Lang> label={t('language')} value={s.lang} onChange={(lang) => set({ lang })} options={[{ value: 'en', label: 'English' }, { value: 'fa', label: 'فارسی' }]} />
             <NameField />
             <AvatarPicker value={profile.avatar} onChange={(a) => profile.set({ avatar: a })} />
@@ -230,7 +220,6 @@ export function Settings({ onClose, dim }: { onClose: () => void; dim?: boolean 
           {tab === 'accessibility' && <>
             <Toggle label={t('bigSymbols')} value={s.bigSymbols} onChange={(bigSymbols) => set({ bigSymbols })} />
             <Toggle label={t('highContrast')} value={s.highContrast} onChange={(highContrast) => set({ highContrast })} />
-            <Toggle label={t('colorBlind')} info={t('colorBlindInfo')} value={s.colorBlind} onChange={(colorBlind) => set({ colorBlind })} />
             <Toggle label={t('speech')} info={t('speechInfo')} value={s.speech} onChange={(speech) => set({ speech })} />
             <Choice<AnimMode> label={t('animations')} value={s.anim} onChange={(anim) => set({ anim })} options={([['auto', 'auto'], ['full', 'full'], ['reduced', 'reduced'], ['instant', 'instantAnim']] as const).map(([v, k]) => ({ value: v, label: t(k) }))} />
           </>}

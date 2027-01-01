@@ -6,6 +6,7 @@ import './styles/menu.css';
 import './styles/game.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { bootDone, bootStep } from './boot';
 import { unlockAudio } from './audio/engine';
 import { installPwa } from './components/menus/pwa';
 import { codeFromText } from './multiplayer/protocol';
@@ -25,6 +26,9 @@ function has3d(): boolean {
   }
 }
 
+bootStep(0.4);
+// Whatever goes wrong, nobody is left in front of the loading screen for good.
+setTimeout(bootDone, 25_000);
 installLayout();
 installLifecycle();
 installPwa();
@@ -48,4 +52,7 @@ if (invited) {
 
 // Card faces are painted on canvas, so their font has to be there first.
 const ready = Promise.allSettled([document.fonts.load('800 40px "Manrope Variable"'), document.fonts.load('400 40px "Lalezar"', 'حکم'), document.fonts.load('400 40px "Lalezar"')]);
-void Promise.race([ready, new Promise((r) => setTimeout(r, 1500))]).then(() => createRoot(document.getElementById('root')!).render(<App />));
+void Promise.race([ready, new Promise((r) => setTimeout(r, 1500))]).then(() => {
+  bootStep(0.5);
+  createRoot(document.getElementById('root')!).render(<App />);
+});

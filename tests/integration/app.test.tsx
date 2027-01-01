@@ -17,7 +17,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   useSettings.setState({ ...DEFAULT_SETTINGS, lang: 'en', quality: 'flat', anim: 'instant', muted: true, pace: 'instant' });
-  useProfile.setState({ name: 'Roya', avatar: 'lion', seated: true });
+  useProfile.setState({ name: 'Roya', avatar: 'lion' });
   useUi.setState({ screen: 'menu', overlay: 'none', toasts: [] });
 });
 afterEach(() => {
@@ -27,19 +27,16 @@ afterEach(() => {
 });
 
 describe('app', () => {
-  it('greets a newcomer once, with a default name if none is typed', async () => {
-    useProfile.setState({ name: '', seated: false });
-    const { unmount } = render(<App />);
-    expect(screen.queryByRole('button', { name: 'Play Solo' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Sit down' }));
-    expect(screen.getByRole('button', { name: 'Play Solo' })).toBeTruthy();
-    expect(useProfile.getState().name).not.toBe('');
-    unmount();
-    useProfile.setState({ name: '', seated: false });
+  it('opens on the menu, and asks a host without a name for one', async () => {
+    useProfile.setState({ name: '' });
     render(<App />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'How to Play' }));
+    expect(screen.getByRole('heading', { name: 'The Hakem' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Create Room' }));
     await user.type(screen.getByLabelText('Nickname'), 'Sara');
-    await user.click(screen.getByRole('button', { name: 'Sit down' }));
-    expect(useProfile.getState()).toMatchObject({ name: 'Sara', seated: true });
+    expect(useProfile.getState().name).toBe('Sara');
   });
 
   it('switches to Persian and right-to-left without leaving the page', async () => {

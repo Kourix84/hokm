@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { Key, Params } from '@/i18n';
 import type { ThemeId } from './settingsStore';
 
-export type Screen = 'menu' | 'solo' | 'create' | 'join' | 'howto' | 'stats' | 'customize' | 'settings' | 'lobby' | 'game';
+export type Screen = 'howto' | 'menu' | 'solo' | 'create' | 'join' | 'stats' | 'customize' | 'settings' | 'lobby' | 'game';
 
 export type Overlay = 'none' | 'settings' | 'lastTrick' | 'react' | 'menu' | 'restart' | 'install';
 
@@ -21,6 +21,8 @@ interface Ui {
   /** Why the 3D table is unavailable, if it is. */
   flat: null | 'none' | 'lost';
   introDone: boolean;
+  /** The loading screen is gone and the table can be seen. */
+  loaded: boolean;
   /** Room code found in the address bar or typed in. */
   code: string;
   online: boolean;
@@ -30,7 +32,7 @@ interface Ui {
   open: (overlay: Overlay) => void;
   toast: (key: Key, params?: Params, tone?: Toast['tone']) => void;
   dismiss: (id: number) => void;
-  set: (p: Partial<Pick<Ui, 'flat' | 'introDone' | 'code' | 'online' | 'roomTheme'>>) => void;
+  set: (p: Partial<Pick<Ui, 'flat' | 'introDone' | 'loaded' | 'code' | 'online' | 'roomTheme'>>) => void;
 }
 
 let toastId = 0;
@@ -41,6 +43,7 @@ export const useUi = create<Ui>((set, get) => ({
   toasts: [],
   flat: null,
   introDone: false,
+  loaded: false,
   code: '',
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
   roomTheme: null,

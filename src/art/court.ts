@@ -16,15 +16,19 @@ interface Dress {
   jewel: string;
   hair: string;
 }
+const RED = '#bf1029';
+const BLACK = '#171717';
+const CREAM = '#f7eedd';
+/** Only black and red on cream, like the pips. The front panels tell the two suits of a colour apart. */
 const DRESS: Record<Suit, Dress> = {
-  S: { robe: '#17324a', robe2: '#0e2032', trim: '#d4af73', jewel: '#28b8b1', hair: '#15110f' },
-  H: { robe: '#8d1f38', robe2: '#5d1226', trim: '#e0bd82', jewel: '#28b8b1', hair: '#2a1712' },
-  D: { robe: '#b9721f', robe2: '#8a4d12', trim: '#f0d49c', jewel: '#a3182f', hair: '#33200f' },
-  C: { robe: '#0f5a47', robe2: '#083a2e', trim: '#d4af73', jewel: '#a3182f', hair: '#120f0e' },
+  S: { robe: BLACK, robe2: RED, trim: CREAM, jewel: RED, hair: BLACK },
+  C: { robe: BLACK, robe2: '#3b3b3b', trim: CREAM, jewel: RED, hair: BLACK },
+  H: { robe: RED, robe2: BLACK, trim: CREAM, jewel: BLACK, hair: BLACK },
+  D: { robe: RED, robe2: '#8e0c1f', trim: CREAM, jewel: BLACK, hair: BLACK },
 };
-const SKIN = '#f0cfa6';
-const SKIN_SHADE = '#dcb083';
-const INK = '#20140f';
+const SKIN = '#f8e3cd';
+const SKIN_SHADE = '#e8c9ae';
+const INK = BLACK;
 
 const path = (ctx: Ctx, d: string, fill?: string, stroke?: string, w = 0.8) => {
   const p = new Path2D(d);
@@ -65,8 +69,8 @@ function robe(ctx: Ctx, d: Dress, suit: Suit) {
   ctx.restore();
   // Crossed front panels with a gold hem.
   path(ctx, 'M38 41 L50 60 L62 41 L69 44 L56 72 L44 72 L31 44 Z', d.robe2, d.trim, 1.3);
-  path(ctx, 'M41 41 L50 55 L59 41 Z', '#f6ead2', INK, 0.5);
-  ctx.fillStyle = d.jewel;
+  path(ctx, 'M41 41 L50 55 L59 41 Z', CREAM, INK, 0.5);
+  ctx.fillStyle = d.trim;
   fillSuit(ctx, suit, 50, 65, 3.4);
 }
 
@@ -80,8 +84,8 @@ function face(ctx: Ctx, female: boolean) {
     path(ctx, `M${x - 3.6} 25.6 C${x - 1.5} 23.4 ${x + 1.5} 23.4 ${x + 3.6} 25.6 C${x + 1.5} 27.4 ${x - 1.5} 27.4 ${x - 3.6} 25.6 Z`, '#fffaf0', INK, 0.6);
     dot(ctx, x, 25.3, 1.4, INK);
   }
-  path(ctx, 'M50 24 C49.4 27 48.4 29.6 48.6 30.6 C49.4 31.4 50.8 31.3 51.6 30.6', undefined, '#a8744a', 0.8);
-  path(ctx, 'M46.8 34.4 C48.4 33.2 49.3 33.4 50 33.9 C50.7 33.4 51.6 33.2 53.2 34.4 C51.4 36.2 48.6 36.2 46.8 34.4 Z', '#b0303c');
+  path(ctx, 'M50 24 C49.4 27 48.4 29.6 48.6 30.6 C49.4 31.4 50.8 31.3 51.6 30.6', undefined, INK, 0.8);
+  path(ctx, 'M46.8 34.4 C48.4 33.2 49.3 33.4 50 33.9 C50.7 33.4 51.6 33.2 53.2 34.4 C51.4 36.2 48.6 36.2 46.8 34.4 Z', RED);
   if (female) for (const s of [-1, 1]) dot(ctx, 50 + s * 8, 31, 2, 'rgba(204,84,84,.35)');
 }
 
@@ -92,16 +96,16 @@ function king(ctx: Ctx, d: Dress) {
   }
   face(ctx, false);
   path(ctx, 'M38 28 C38.4 40 43 52 50 55 C57 52 61.6 40 62 28 C60 33 57.6 34 55 32.8 C53 31.6 51.4 32 50 32.6 C48.6 32 47 31.6 45 32.8 C42.4 34 40 33 38 28 Z', d.hair);
-  path(ctx, 'M46.8 35.4 C48.6 34.6 51.4 34.6 53.2 35.4 C51.4 36.9 48.6 36.9 46.8 35.4 Z', '#b0303c');
-  for (let i = 0; i < 3; i++) path(ctx, `M${43 + i * 4.6} ${40 + (i % 2) * 3} q2.4 2.6 4.8 0`, undefined, '#6b5646', 0.7);
+  path(ctx, 'M46.8 35.4 C48.6 34.6 51.4 34.6 53.2 35.4 C51.4 36.9 48.6 36.9 46.8 35.4 Z', RED);
+  for (let i = 0; i < 3; i++) path(ctx, `M${43 + i * 4.6} ${40 + (i % 2) * 3} q2.4 2.6 4.8 0`, undefined, '#8a8a8a', 0.7);
   path(ctx, 'M35.5 17 L34 5.5 L40.4 9.6 L43.4 2.6 L50 8.4 L56.6 2.6 L59.6 9.6 L66 5.5 L64.5 17 C56 14 44 14 35.5 17 Z', d.trim, INK, 0.7);
   path(ctx, 'M35.5 17 C44 14 56 14 64.5 17 L64 20.6 C56 17.6 44 17.6 36 20.6 Z', d.robe, INK, 0.5);
   for (const x of [41, 50, 59]) dot(ctx, x, 16.9, 1.3, d.jewel);
   dot(ctx, 50, 2.4, 3.3, d.jewel);
   path(ctx, 'M50 -1 a3.3 3.3 0 1 0 0.01 0', undefined, INK, 0.5);
   // Sword held upright.
-  path(ctx, 'M81 6 L83.2 2 L85.4 6 L85.4 44 L81 44 Z', '#dfe6ea', INK, 0.6);
-  path(ctx, 'M83.2 5 L83.2 43', undefined, '#93a2ab', 0.6);
+  path(ctx, 'M81 6 L83.2 2 L85.4 6 L85.4 44 L81 44 Z', '#ededed', INK, 0.6);
+  path(ctx, 'M83.2 5 L83.2 43', undefined, '#8a8a8a', 0.6);
   path(ctx, 'M75.5 44 H91 V47 H75.5 Z', d.trim, INK, 0.6);
   path(ctx, 'M81.6 47 H84.9 V58 H81.6 Z', d.robe2, INK, 0.5);
   dot(ctx, 83.2, 60, 2.6, d.trim);
@@ -124,11 +128,11 @@ function queen(ctx: Ctx, d: Dress) {
   }
   for (let i = -3; i <= 3; i++) dot(ctx, 50 + i * 2.5, 44.6 - Math.abs(i) * 0.75, 1.15, '#fbf4e6');
   // Pomegranate blossom.
-  path(ctx, 'M80 56 C82 44 80 34 78 24', undefined, '#2f6b43', 1.5);
-  path(ctx, 'M80.6 41 C86 40 89 36 90 32 C85 32 81.4 35 80.6 41 Z', '#3b8154', INK, 0.4);
-  path(ctx, 'M79.8 34 C75 34 72 31 71 27.4 C75.6 27 79 30 79.8 34 Z', '#3b8154', INK, 0.4);
-  path(ctx, 'M78 25 C70 24 69 15 71.6 10.6 L74.8 14 L77.6 8.8 L80.6 14 L84 10.6 C86.6 15 85.6 24 78 25 Z', '#c42a3e', INK, 0.6);
-  dot(ctx, 77.7, 16.5, 1.6, '#f0d49c');
+  path(ctx, 'M80 56 C82 44 80 34 78 24', undefined, INK, 1.5);
+  path(ctx, 'M80.6 41 C86 40 89 36 90 32 C85 32 81.4 35 80.6 41 Z', BLACK, INK, 0.4);
+  path(ctx, 'M79.8 34 C75 34 72 31 71 27.4 C75.6 27 79 30 79.8 34 Z', BLACK, INK, 0.4);
+  path(ctx, 'M78 25 C70 24 69 15 71.6 10.6 L74.8 14 L77.6 8.8 L80.6 14 L84 10.6 C86.6 15 85.6 24 78 25 Z', RED, INK, 0.6);
+  dot(ctx, 77.7, 16.5, 1.6, CREAM);
   path(ctx, 'M75.4 47.4 C78 45.4 84 45.8 86 48 C87 51 85.6 54.4 83.4 55 C79.4 55.6 76.4 54.4 75.4 52.4 Z', SKIN, INK, 0.6);
 }
 
@@ -137,16 +141,16 @@ function jack(ctx: Ctx, d: Dress) {
   face(ctx, false);
   path(ctx, 'M50 32.2 C47 30.6 43 31.4 39.6 29.6 C41 34 46 35 50 33.4 C54 35 59 34 60.4 29.6 C57 31.4 53 30.6 50 32.2 Z', d.hair);
   // Turban with folds and an aigrette.
-  path(ctx, 'M33.6 18 C30.6 8 39 1.4 50 1.4 C61 1.4 69.4 8 66.4 18 C58 13.4 42 13.4 33.6 18 Z', '#f8f0de', INK, 0.7);
-  path(ctx, 'M34 13 C42 6 54 5 65 9 M37 7.4 C46 8 58 10 66.6 15.6 M44 2.6 C52 6 60 9 66 12', undefined, '#b9a582', 0.9);
+  path(ctx, 'M33.6 18 C30.6 8 39 1.4 50 1.4 C61 1.4 69.4 8 66.4 18 C58 13.4 42 13.4 33.6 18 Z', CREAM, INK, 0.7);
+  path(ctx, 'M34 13 C42 6 54 5 65 9 M37 7.4 C46 8 58 10 66.6 15.6 M44 2.6 C52 6 60 9 66 12', undefined, '#8a8a8a', 0.9);
   path(ctx, 'M33.6 18 C42 13.4 58 13.4 66.4 18 L65.4 21 C57 16.8 43 16.8 34.6 21 Z', d.robe, INK, 0.5);
   path(ctx, 'M50 8 C46 2 48 -5 56 -8 C55 -2 55 3 51.6 8 Z', d.robe, INK, 0.5);
   path(ctx, 'M50.6 6.5 C51 1 53 -4 55.6 -7', undefined, d.trim, 0.8);
   dot(ctx, 50.4, 9.6, 2.5, d.trim);
   dot(ctx, 50.4, 9.6, 1.4, d.jewel);
   // Spear with a pennant.
-  path(ctx, 'M16.2 6 V72', undefined, '#7a5227', 2);
-  path(ctx, 'M16.2 -8 L19.6 1 L16.2 7 L12.8 1 Z', '#dfe6ea', INK, 0.6);
+  path(ctx, 'M16.2 6 V72', undefined, INK, 2);
+  path(ctx, 'M16.2 -8 L19.6 1 L16.2 7 L12.8 1 Z', '#ededed', INK, 0.6);
   path(ctx, 'M17.2 9 C23 7 26 12 32 9.6 C29.4 14 31 17 32 20 C26 21.6 23 17 17.2 19 Z', d.jewel, INK, 0.5);
   path(ctx, 'M11.4 47.4 C14 45.4 20 45.8 21.8 48 C22.8 51 21.4 55 19.4 55.6 C15.4 56.2 12.4 54.8 11.4 52.6 Z', SKIN, INK, 0.6);
 }
@@ -159,9 +163,9 @@ export function paintCourt(ctx: Ctx, rank: Rank, suit: Suit, x: number, y: numbe
   ctx.rect(x, y, w, h);
   ctx.clip();
   const bg = ctx.createLinearGradient(x, y, x, y + h);
-  bg.addColorStop(0, '#f3e6c8');
-  bg.addColorStop(0.5, '#e9d6ab');
-  bg.addColorStop(1, '#f3e6c8');
+  bg.addColorStop(0, '#fcf7ec');
+  bg.addColorStop(0.5, '#f5ebd9');
+  bg.addColorStop(1, '#fcf7ec');
   ctx.fillStyle = bg;
   ctx.fillRect(x, y, w, h);
   const k = w / 100;
@@ -180,9 +184,9 @@ export function paintCourt(ctx: Ctx, rank: Rank, suit: Suit, x: number, y: numbe
     ctx.translate(-50, -70);
     ctx.beginPath();
     ctx.arc(50, 24, 29, 0, 7);
-    ctx.fillStyle = 'rgba(212,175,115,.42)';
+    ctx.fillStyle = pal.ink === RED ? 'rgba(191,16,41,.13)' : 'rgba(20,20,20,.11)';
     ctx.fill();
-    ctx.strokeStyle = '#b99150';
+    ctx.strokeStyle = pal.ink;
     ctx.lineWidth = 0.7;
     ctx.stroke();
     for (let i = 0; i < 24; i++) {
@@ -201,10 +205,10 @@ export function paintCourt(ctx: Ctx, rank: Rank, suit: Suit, x: number, y: numbe
   // Belt across the middle hides the seam.
   ctx.fillStyle = pal.deep;
   ctx.fillRect(x, y + h / 2 - 2.6 * k, w, 5.2 * k);
-  ctx.strokeStyle = '#d4af73';
+  ctx.strokeStyle = CREAM;
   ctx.lineWidth = 0.8 * k;
   ctx.strokeRect(x - 2, y + h / 2 - 2.6 * k, w + 4, 5.2 * k);
-  ctx.fillStyle = '#d4af73';
+  ctx.fillStyle = CREAM;
   for (let i = 0; i < 11; i++) {
     star8(ctx, x + (i + 0.5) * (w / 11), y + h / 2, 1.5 * k);
     ctx.fill();

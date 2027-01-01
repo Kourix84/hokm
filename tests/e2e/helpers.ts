@@ -22,8 +22,8 @@ export async function visit(browser: Browser, o: Start = {}): Promise<Page> {
 export async function seed(target: { addInitScript: Page['addInitScript'] }, o: Start): Promise<void> {
   await target.addInitScript(
     ([settings, name]) => {
-      if (!localStorage.getItem('hokm:settings')) localStorage.setItem('hokm:settings', JSON.stringify({ version: 1, state: { lang: 'en', muted: true, anim: 'reduced', ...(settings as object) } }));
-      if (name && !localStorage.getItem('hokm:profile')) localStorage.setItem('hokm:profile', JSON.stringify({ version: 1, state: { name, avatar: 'lion', seated: true } }));
+      if (!localStorage.getItem('hokm:settings')) localStorage.setItem('hokm:settings', JSON.stringify({ version: 1, state: { lang: 'en', muted: true, anim: 'reduced', quality: 'low', ...(settings as object) } }));
+      if (name && !localStorage.getItem('hokm:profile')) localStorage.setItem('hokm:profile', JSON.stringify({ version: 1, state: { name, avatar: 'lion' } }));
     },
     [o.settings ?? {}, o.name === undefined ? 'Tester' : o.name] as const,
   );

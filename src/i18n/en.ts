@@ -8,8 +8,8 @@ export const en = {
   mute: 'Mute sound', unmute: 'Turn sound on', musicOff: 'Stop music', musicOn: 'Play music', editProfile: 'Edit profile',
   back: 'Back', close: 'Close', cancel: 'Cancel', confirm: 'Confirm', save: 'Save', done: 'Done',
   // profile
-  welcome: 'Take a seat', welcomeSub: 'No account needed. Pick a name and pull up a chair, the tea is hot.', nickname: 'Nickname', avatar: 'Avatar',
-  tableTheme: 'Table', cardBack: 'Card back', letsPlay: 'Sit down', nicknamePlaceholder: 'Your name', nameNeeded: 'Enter a nickname first.',
+  nickname: 'Nickname', avatar: 'Avatar',
+  tableTheme: 'Table', cardBack: 'Card back', nicknamePlaceholder: 'Your name', nameNeeded: 'Enter a nickname first.',
   defaultName: 'Guest',
   // solo
   soloTitle: 'Play Solo', difficulty: 'Computer level', matchLength: 'Match length', aiSpeed: 'Game speed', startGame: 'Start Game',
@@ -91,7 +91,7 @@ export const en = {
   master: 'Master volume', musicVol: 'Music volume', sfxVol: 'Sound effects', ambientVol: 'Night ambience', notifyVol: 'Notifications', muteAll: 'Mute everything',
   sorting: 'Card order', sort_suit: 'By suit', sort_trumpFirst: 'Trump first', sort_rank: 'By rank',
   confirmCard: 'Confirm before playing', confirmCardInfo: 'First tap lifts a card, second tap plays it.', highlightLegal: 'Highlight playable cards', showHints: 'Show hints in Solo', showHistory: 'Show trick history', showReactions: 'Show player reactions', haptics: 'Vibration',
-  bigSymbols: 'Larger card symbols', highContrast: 'High contrast', colorBlind: 'Four-colour suits', colorBlindInfo: 'Clubs turn green and diamonds blue, and teams get shapes.', speech: 'Announce turns', speechInfo: 'Tells screen readers about every play and turn.',
+  bigSymbols: 'Larger card symbols', highContrast: 'High contrast', speech: 'Announce turns', speechInfo: 'Tells screen readers about every play and turn.',
   systemReduced: 'Your device asks for reduced motion, so Automatic uses it.',
   // stats
   matchesPlayed: 'Matches', losses: 'Losses', winRate: 'Win rate', soloMatches: 'Solo', onlineMatches: 'Online', timesHakem: 'Times Hakem', bestStreak: 'Best streak', currentStreak: 'Current streak', favTrump: 'Favourite trump', playTime: 'Time played', achievements: 'Achievements', rivals: 'Friends and rivals', withYou: 'Together', againstYou: 'Against', resetStats: 'Reset statistics', resetAsk: 'Delete all statistics and achievements on this device? This cannot be undone.', reset: 'Reset', noStats: 'No numbers yet. Finish a match and the bragging starts here.', trumpCalls: 'Trumps you called', winLoss: '{w} won, {l} lost',
@@ -106,7 +106,7 @@ export const en = {
   h_controls: 'Controls', h_controls_t: 'Tap a card to lift it, then tap again or swipe it to the table. With a keyboard, use the arrow keys, Enter to play and Escape to put it back.',
   h_example: 'Hearts were led and trump is spades. The two of spades wins.',
   // pwa / errors
-  updateReady: 'A new version is ready.', updateNow: 'Update', offlineReady: 'Ready to play offline.', installIos: 'In Safari, tap Share and then Add to Home Screen.', installOther: 'Open your browser menu and choose Install app or Add to Home Screen.', installTitle: 'Install the game',
+  updateReady: 'A new version is ready.', updateNow: 'Update', installIos: 'In Safari, tap Share and then Add to Home Screen.', installOther: 'Open your browser menu and choose Install app or Add to Home Screen.', installTitle: 'Install the game',
   crashTitle: 'The table tipped over', crashText: 'Something unexpected happened. Your saved game is safe.', reload: 'Reload', resetSave: 'Reset Saved Game', saveBroken: 'Your saved game could not be read, so it was removed.',
   webglLost: '3D graphics stopped working. The game continues on a 2D table.', webglNone: 'This device cannot show 3D graphics, so you get the 2D table.', back3d: 'Try 3D again', copyFailed: 'Copying was blocked. Select the text and copy it yourself.', saveFailed: 'This browser blocks storage, so progress is not saved.',
   // reactions

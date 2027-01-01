@@ -38,7 +38,6 @@ export interface Settings {
   haptics: boolean;
   bigSymbols: boolean;
   highContrast: boolean;
-  colorBlind: boolean;
   speech: boolean;
 }
 
@@ -49,7 +48,7 @@ export const DEFAULT_SETTINGS: Settings = {
   lang: browserLang(), theme: 'royal', back: 'girih', sort: 'suit', quality: 'auto', anim: 'auto',
   muted: false, musicOn: true, master: 0.8, music: 0.4, sfx: 0.8, ambient: 0.35, notify: 0.8,
   difficulty: 'medium', target: 7, pace: 'normal', confirm: true, highlight: true, hints: true, history: true, reactions: true, haptics: true,
-  bigSymbols: false, highContrast: false, colorBlind: false, speech: true,
+  bigSymbols: false, highContrast: false, speech: true,
 };
 
 const ALLOWED: Partial<Record<keyof Settings, readonly unknown[]>> = {

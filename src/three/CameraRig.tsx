@@ -30,12 +30,13 @@ export function CameraRig({ l }: { l: Layout }) {
   }, [l]);
 
   useFrame(({ clock }, delta) => {
-    const { screen, introDone } = useUi.getState();
+    const { screen, introDone, loaded } = useUi.getState();
     const g = useGame.getState();
     const anim = effectiveAnim();
     const full = anim === 'full';
     const now = clock.elapsedTime;
-    if (!born.current) born.current = now;
+    // The opening flight waits behind the loading screen.
+    if (!born.current || !loaded) born.current = now;
     const seated = screen === 'game' || screen === 'lobby';
     let rate = 3.4;
     let sx = 0;

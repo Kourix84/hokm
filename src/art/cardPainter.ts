@@ -7,7 +7,6 @@ import { fillSuit, suitPalette } from './suits';
 export const CARD_RATIO = 1.4;
 export interface FaceStyle {
   big: boolean;
-  fourColour: boolean;
   contrast: boolean;
 }
 
@@ -42,7 +41,7 @@ export function paintFace(ctx: Ctx, card: Card, w: number, style: FaceStyle): vo
   const h = w * CARD_RATIO;
   const suit = suitOf(card);
   const rank = rankOf(card);
-  const pal = suitPalette(suit, style.fourColour);
+  const pal = suitPalette(suit);
   ctx.save();
   if (style.contrast) ctx.fillStyle = '#ffffff';
   else {
@@ -88,18 +87,18 @@ export function paintFace(ctx: Ctx, card: Card, w: number, style: FaceStyle): vo
     const bx = w * 0.25;
     const by = h * 0.075;
     paintCourt(ctx, rank, suit, bx, by, w - bx * 2, h - by * 2, pal);
-    ctx.strokeStyle = '#b99150';
+    ctx.strokeStyle = pal.ink;
     ctx.lineWidth = w * 0.008;
     ctx.strokeRect(bx, by, w - bx * 2, h - by * 2);
     ctx.strokeStyle = pal.deep;
     ctx.lineWidth = w * 0.004;
     ctx.strokeRect(bx - w * 0.014, by - w * 0.014, w - bx * 2 + w * 0.028, h - by * 2 + w * 0.028);
   } else if (rank === 14) {
-    shamsa(ctx, w / 2, h / 2, w * 0.33, { line: '#c6a263', accent: pal.light, width: w * 0.004 });
+    shamsa(ctx, w / 2, h / 2, w * 0.33, { line: pal.light, accent: pal.ink, width: w * 0.004 });
     ctx.fillStyle = '#faf5e8';
     star8(ctx, w / 2, h / 2, w * 0.235);
     ctx.fill();
-    ctx.strokeStyle = '#b99150';
+    ctx.strokeStyle = pal.ink;
     ctx.lineWidth = w * 0.006;
     ctx.stroke();
     ctx.fillStyle = pal.ink;
@@ -187,6 +186,6 @@ function image(key: string, w: number, paint: (ctx: Ctx) => void): string {
   return url;
 }
 export const faceUrl = (card: Card, style: FaceStyle, w = 240): string =>
-  image(`${card}:${w}:${+style.big}${+style.fourColour}${+style.contrast}`, w, (c) => paintFace(c, card, w, style));
+  image(`${card}:${w}:${+style.big}${+style.contrast}`, w, (c) => paintFace(c, card, w, style));
 export const backUrl = (id: BackId, w = 240): string => image(`${id}:${w}`, w, (c) => paintBack(c, id, w));
-export const suitColor = (s: Suit, four: boolean): string => suitPalette(s, four).ink;
+export const suitColor = (s: Suit): string => suitPalette(s).ink;

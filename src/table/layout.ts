@@ -25,6 +25,10 @@ export interface Layout {
   w: number;
   h: number;
   portrait: boolean;
+  /** Upright but short: old phones, and any phone while the browser shows its bars. */
+  squat: boolean;
+  /** Room for the small buttons next to the host's badge. */
+  beside: boolean;
   /** Half extents of the felt. */
   a: number;
   b: number;
@@ -74,22 +78,24 @@ export function computeLayout(w: number, h: number, edges: Insets, big = false, 
   // Upright, the hand moves above the badge and the small buttons sit next to it.
   const docked = portrait && badge.h > 0;
   const insets = docked ? { ...edges, bottom: Math.max(edges.bottom, badge.h + 6) } : edges;
+  const squat = portrait && h < 680;
+  const beside = docked && w - badge.w >= 158;
   const wide = clamp((aspect - 0.7) / 0.8, 0, 1);
   const a = mix(3.7, 6.3, wide);
   const b = mix(4.6, 4.0, wide);
 
   const innerW = w - insets.left - insets.right;
   let cardW: number;
-  if (portrait) cardW = clamp(innerW / 5.1, 58, 128);
+  if (portrait) cardW = clamp(Math.min(innerW / 5.1, squat ? h * 0.114 : 999), 56, 128);
   else cardW = clamp(Math.min(h * 0.2, innerW / 7), 66, 190);
   if (big) cardW *= portrait ? 1 : 1.08;
   const cardH = cardW * 1.4;
-  const handH = portrait ? cardH * 1.52 + (docked ? 44 : 58) : cardH * 0.92 + 26;
+  const handH = portrait ? cardH * (squat ? 1.42 : 1.52) + (beside ? 44 : 58) : cardH * 0.92 + 26;
 
   const fov = 34;
   const cam = new PerspectiveCamera(fov, aspect, 0.5, 120);
   const elevation = ((portrait ? 64 : 57) * Math.PI) / 180;
-  const top = insets.top + (portrait ? 104 + w * 0.03 : h < 500 ? 30 : 58);
+  const top = insets.top + (squat ? 84 : portrait ? 104 + w * 0.03 : h < 500 ? 30 : 58);
   const bottom = insets.bottom + handH;
   // Ends of the visible band in normalised device coordinates.
   const yTop = 1 - (2 * top) / h;
@@ -144,7 +150,7 @@ export function computeLayout(w: number, h: number, edges: Insets, big = false, 
   settle(far);
   cam.updateProjectionMatrix();
   return {
-    w, h, portrait, a, b, cam, cardW, handH, insets, badge,
+    w, h, portrait, squat, beside, a, b, cam, cardW, handH, insets, badge,
     camera: { pos: cam.position.clone(), target: target.clone(), fov },
     tableScale: mix(1.08, 1.2, wide),
   };
@@ -160,14 +166,14 @@ export function project(l: Layout, x: number, y: number, z: number): XY & { scal
 }
 
 /** Width of the panel beside the table in the lobby. */
-const lobbyPanel = (l: Layout) => Math.min(400, l.w * 0.42);
+const lobbyPanel = (l: Layout) => Math.min(400, Math.max(300, l.w * 0.42));
 const lobbyCache = new WeakMap<Layout, Layout>();
 /** Same table, seen from a seat that leaves room for the lobby panel. */
 export function lobbyLayout(l: Layout): Layout {
   let out = lobbyCache.get(l);
   if (!out) {
     const i = l.insets;
-    const insets = l.portrait ? { left: i.left + 10, right: i.right + 10, top: i.top - 40, bottom: i.bottom + l.h * 0.5 - l.handH + 52 } : { ...i, left: i.left + 16, right: i.right + lobbyPanel(l) / 2 + 16, bottom: i.bottom - l.handH + 66 };
+    const insets = l.portrait ? { left: i.left + 10, right: i.right + 10, top: i.top - 40, bottom: i.bottom + l.h * (l.squat ? 0.6 : 0.5) - l.handH + 52 } : { ...i, left: i.left + 16, right: i.right + lobbyPanel(l) / 2 + 16, bottom: i.bottom - l.handH + 66 };
     out = { ...computeLayout(l.w, l.h, insets), cardW: l.cardW, handH: l.handH, badge: l.badge };
     lobbyCache.set(l, out);
   }
@@ -206,7 +212,7 @@ export function handSlots(l: Layout, n: number, lifted = -1): HandSlot[] {
   const bottom = l.h - insets.bottom;
   if (l.portrait && n > 7) {
     const back = Math.ceil(n / 2);
-    row(back, bottom - ch * 1.02, 0, 0);
+    row(back, bottom - ch * (l.squat ? 0.92 : 1.02), 0, 0);
     row(n - back, bottom - ch * 0.5, 1, back);
   } else row(n, bottom - ch * (l.portrait ? 0.62 : 0.45), 0, 0);
   return slots;

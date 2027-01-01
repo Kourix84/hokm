@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { AdditiveBlending, BackSide, type Group, type PerspectiveCamera, type Texture, Vector3, BufferAttribute, BufferGeometry, Color, Object3D, type InstancedMesh, type Points, type PointLight } from 'three';
 import { effectiveAnim } from '@/stores/settingsStore';
 import type { Layout } from '@/table/layout';
@@ -22,7 +22,7 @@ export function Courtyard({ l, theme, budget }: { l: Layout; theme: TableTheme; 
   const tiles = useMemo(() => tileTexture(...theme.floor), [theme]);
   const wall = useMemo(() => tileTexture(...theme.wall), [theme]);
   const glow = useMemo(glowTexture, []);
-  tiles.repeat.set(16, 16);
+  tiles.repeat.set(23.65, 23.65);
   useEffect(() => {
     wake(300);
     return () => [rug, tiles, wall].forEach((t) => t.dispose());
@@ -31,21 +31,21 @@ export function Courtyard({ l, theme, budget }: { l: Layout; theme: TableTheme; 
   return (
     <group>
       <mesh rotation-x={-Math.PI / 2} position-y={FLOOR} receiveShadow>
-        <circleGeometry args={[23, 48]} />
+        <circleGeometry args={[34, 64]} />
         <Flat phone={budget.phone} map={tiles} roughness={0.8} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position-y={FLOOR + 0.02} receiveShadow scale={l.portrait ? [0.78, 1.36, 1] : [1.18, 1.14, 1]}>
         <planeGeometry args={[17, 12.8]} />
         <Flat phone={budget.phone} map={rug} color="#b6b6b6" roughness={0.98} />
       </mesh>
-      <Beyond radius={13.2}>
+      <Beyond l={l} radius={13.2}>
         <Sky theme={theme} />
         {budget.scenery && <Arcade wall={wall} theme={theme} phone={budget.phone} />}
         {budget.scenery && <Cypresses color={theme.tree} />}
         {budget.scenery && <Surroundings phone={budget.phone} />}
       </Beyond>
       {budget.scenery && <Decor l={l} theme={theme} phone={budget.phone} shadows={budget.shadows > 0 && !budget.phone} />}
-      <Beyond radius={12}>
+      <Beyond l={l} radius={12}>
         <Lanterns theme={theme} glow={glow} count={budget.scenery ? 8 : 4} />
       </Beyond>
       {!budget.phone && <Glow theme={theme} />}
@@ -66,12 +66,17 @@ const ray = new Vector3();
  * Everything standing at least `radius` away from the table. The seated camera looks down
  * and sees none of it, so it is only drawn when a corner of the picture reaches that far.
  */
-function Beyond({ radius, children }: { radius: number; children: ReactNode }) {
+function Beyond({ l, radius, children }: { l: Layout; radius: number; children: ReactNode }) {
   const g = useRef<Group>(null);
   useFrame(({ camera }) => {
     if (!g.current) return;
     const c = camera as PerspectiveCamera;
     c.updateMatrixWorld();
+    // On phones the seated camera stands further back. Bits of wall in the corners would only look like mistakes.
+    if ((l.portrait || l.h < 500) && c.position.y > l.camera.pos.y * 0.7) {
+      g.current.visible = false;
+      return;
+    }
     g.current.visible = CORNERS.some(([x, y]) => {
       ray.set(x, y, 0.5).unproject(c).sub(c.position);
       if (ray.y >= -1e-4) return true;
@@ -174,10 +179,13 @@ function Lanterns({ theme, glow, count }: { theme: TableTheme; glow: ReturnType<
   }), [count]);
   const cageGeo = useMemo(() => lathe([[0.02, 0.95], [0.05, 0.8], [0.2, 0.68], [0.3, 0.6], [0.3, 0.55], [0.27, 0.54]], 8), []);
   const coreGeo = useMemo(() => lathe([[0.24, 0.54], [0.33, 0.25], [0.3, 0], [0.16, -0.24], [0.02, -0.32]], 8), []);
-  useEffect(() => {
+  const hang = useCallback((t: number) => {
     spots.forEach(([x, y, z], i) => {
-      dummy.position.set(x, y, z);
-      dummy.rotation.set(0, i, 0);
+      // They swing from a hook one and a half units up.
+      const sx = Math.sin(t * 0.9 + i * 1.7) * 0.07;
+      const sz = Math.sin(t * 0.7 + i * 2.3) * 0.09;
+      dummy.position.set(x + Math.sin(sz) * 1.5, y, z - Math.sin(sx) * 1.5);
+      dummy.rotation.set(sx, i, sz);
       dummy.scale.setScalar(1.2);
       dummy.updateMatrix();
       cage.current?.setMatrixAt(i, dummy.matrix);
@@ -185,6 +193,10 @@ function Lanterns({ theme, glow, count }: { theme: TableTheme; glow: ReturnType<
     });
     for (const m of [cage.current, core.current]) if (m) m.instanceMatrix.needsUpdate = true;
   }, [spots]);
+  useEffect(() => hang(0), [hang]);
+  useFrame(({ clock }) => {
+    if (cage.current?.parent?.visible && effectiveAnim() === 'full') hang(clock.elapsedTime);
+  });
   useEffect(() => {
     // Hand-blown glass: every lantern has its own colour.
     const tint = ['#e2483f', '#2aa9a2', '#f7b733', '#3f6fd0'];

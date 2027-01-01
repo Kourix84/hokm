@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { startSolo, untilTurn, visit } from './helpers';
 
-const SIZES = [[320, 568], [360, 800], [390, 844], [393, 852], [430, 932], [768, 1024], [1366, 768], [1920, 1080], [2560, 1440], [568, 320], [844, 390], [932, 430]] as const;
+const SIZES = [[320, 568], [344, 882], [360, 800], [375, 553], [390, 844], [393, 852], [430, 932], [768, 1024], [1366, 768], [1920, 1080], [2560, 1440], [568, 320], [667, 331], [844, 390], [932, 430]] as const;
 
 const noOverflow = (p: Page) => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight);
 
@@ -64,6 +64,7 @@ test('Persian mirrors the interface but never the table', async ({ browser }) =>
   const order = () => p.locator('.hand button').evaluateAll((b) => b.map((x) => ({ c: (x as HTMLElement).dataset.card, x: Math.round(new DOMMatrix(getComputedStyle(x).transform).e) })));
   const seats = () => p.locator('.plate').evaluateAll((b) => b.map((x) => [x.getAttribute('data-seat'), Math.round((x.getBoundingClientRect().left + x.getBoundingClientRect().right) / 2 / 200)]));
   await p.mouse.move(683, 300);
+  await p.waitForTimeout(500);
   const before = [await order(), await seats()];
   await p.getByRole('button', { name: 'Settings' }).click();
   await p.locator('.choice', { hasText: 'فارسی' }).click();
@@ -71,6 +72,7 @@ test('Persian mirrors the interface but never the table', async ({ browser }) =>
   await expect(p.getByRole('heading', { name: 'تنظیمات' })).toBeVisible();
   await p.keyboard.press('Escape');
   await p.mouse.move(683, 300);
+  await p.waitForTimeout(500);
   expect([await order(), await seats()]).toEqual(before);
   // No English left behind on the game screen, apart from the nickname.
   const latin = await p.evaluate(() => (document.querySelector('.game') as HTMLElement).innerText.replace(/Tester/g, '').match(/[A-Za-z]{2,}/g));

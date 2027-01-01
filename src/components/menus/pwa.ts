@@ -19,7 +19,6 @@ export function installPwa(): void {
   // The new version waits; it is only offered in the menu, never during a match.
   const apply = registerSW({
     onNeedRefresh: () => usePwa.setState({ update: () => void apply(true) }),
-    onOfflineReady: () => useUi.getState().toast('offlineReady'),
   });
 }
 
@@ -30,3 +29,6 @@ export async function askInstall(): Promise<void> {
     usePwa.setState({ prompt: null });
   } else useUi.getState().open('install');
 }
+
+export const toggleFullscreen = (): void =>
+  void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => undefined);
